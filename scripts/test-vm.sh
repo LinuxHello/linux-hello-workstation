@@ -23,6 +23,14 @@ rc=0; out=$(bash "$here/vm.sh" up 2>&1) || rc=$?
 [[ $rc -ne 0 ]] && ok up_without_an_image_is_refused || nok up_without_an_image_is_refused "exit $rc: $out"
 grep -qE 'no image|not installed' <<<"$out" && ok the_refusal_says_why || nok the_refusal_says_why "$out"
 
+# A typo in a USB ID or a VNC display is refused before anything starts, not after the TPM is up.
+rc=0; out=$(LH_VM_USB="1234:abcd 12345" bash "$here/vm.sh" up 2>&1) || rc=$?
+[[ $rc -ne 0 ]] && grep -q "LH_VM_USB: '12345' is not vendor:product" <<<"$out" && ! grep -q 'no image' <<<"$out" \
+  && ok a_usb_id_that_is_not_vendor_product_is_refused_first || nok a_usb_id_that_is_not_vendor_product_is_refused_first "exit $rc: $out"
+rc=0; out=$(LH_VM_VNC="5924" bash "$here/vm.sh" up 2>&1) || rc=$?
+[[ $rc -ne 0 ]] && grep -q "LH_VM_VNC: '5924' is not a VNC display number" <<<"$out" && ! grep -q 'no image' <<<"$out" \
+  && ok a_vnc_port_given_as_a_display_number_is_refused_first || nok a_vnc_port_given_as_a_display_number_is_refused_first "exit $rc: $out"
+
 rc=0; out=$(bash "$here/vm.sh" ssh true 2>&1) || rc=$?
 [[ $rc -ne 0 ]] && grep -q 'not running' <<<"$out" && ok ssh_when_stopped_is_refused || nok ssh_when_stopped_is_refused "exit $rc: $out"
 
