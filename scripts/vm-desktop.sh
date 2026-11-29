@@ -29,7 +29,7 @@ sudo apt-get install -y -q plasma-desktop plasma-workspace kwin-wayland plasma-s
 sudo systemctl disable --now greetd >/dev/null 2>&1 || true
 sudo systemctl set-default graphical.target >/dev/null
 echo "plasma $(dpkg-query -W -f='${Version}' plasma-workspace), greetd $(dpkg-query -W -f='${Version}' greetd), cage $(dpkg-query -W -f='${Version}' cage), pyside6 $(dpkg-query -W -f='${Version}' python3-pyside6.qtquick)"
-ls /usr/share/wayland-sessions /usr/share/xsessions 2>/dev/null
+ls -d /usr/share/wayland-sessions/* /usr/share/xsessions/* 2>/dev/null || true
 df -h / | tail -1
 REMOTE
 log "done: the VM has a desktop (greetd is installed and disabled)"

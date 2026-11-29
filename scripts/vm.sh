@@ -19,6 +19,13 @@
 #   export LH_VM_RELEASE=26.04 LH_VM_NAME=linux-hello-vm-2604-desktop LH_VM_SSH_PORT=2224 \
 #          LH_VM_MEM=8192 LH_VM_DISK=40G
 #   scripts/vm.sh image && scripts/vm.sh up && scripts/vm-desktop.sh
+# Real USB devices of this workstation, passed through to the guest by vendor:product (space-separated);
+# the host cannot use them while the VM runs. Example, a fingerprint reader and an IR camera:
+#   export LH_VM_USB="1234:abcd 5678:ef01"    # the IDs lsusb shows, vendor:product
+# The VM's screen, to use it by hand (for example a sign-in at the login or lock screen, which a
+# check over ssh cannot stand in for): a VNC display number, served on 127.0.0.1:(5900 + number)
+# only and without a password, so any program of this workstation can connect. Example:
+#   export LH_VM_VNC=24    # then open vnc://127.0.0.1:5924 in Remmina
 # Ubuntu 24.04 is the release CI runs on. The VM has KVM, 4 CPUs, 4 GiB, a TPM 2.0 from swtpm
 # (the guest sees /dev/tpm0 and /dev/tpmrm0) and a user-mode network: ssh on 127.0.0.1:$LH_VM_SSH_PORT
 # only, no inbound access from the LAN. Everything lives in $LH_VM_DIR; nothing outside it changes.
@@ -80,6 +87,22 @@ cmd_image() {
 }
 
 cmd_up() {
+  # The options are checked first, so that a typo refuses before anything starts.
+  local usb=() id display=(-display none)
+  if [[ -n "${LH_VM_VNC:-}" ]]; then
+    [[ "$LH_VM_VNC" =~ ^[0-9]{1,2}$ ]] || die "LH_VM_VNC: '$LH_VM_VNC' is not a VNC display number (0 to 99)"
+    display=(-display none -vnc "127.0.0.1:$LH_VM_VNC")
+    log "the screen: VNC on 127.0.0.1:$((5900 + 10#$LH_VM_VNC)), local connections only, no password"
+  fi
+  if [[ -n "${LH_VM_USB:-}" ]]; then
+    usb=(-device "qemu-xhci,id=xhci")
+    for id in $LH_VM_USB; do
+      [[ "$id" =~ ^[0-9a-fA-F]{4}:[0-9a-fA-F]{4}$ ]] || die "LH_VM_USB: '$id' is not vendor:product (for example 1234:abcd, as lsusb shows it)"
+      lsusb -d "$id" >/dev/null 2>&1 || log "USB device $id is not plugged in; the guest gets it when it appears"
+      usb+=(-device "usb-host,bus=xhci.0,vendorid=0x${id%%:*},productid=0x${id##*:}")
+    done
+    log "passing through USB devices: $LH_VM_USB (the host cannot use them while the VM runs)"
+  fi
   need qemu-system-x86_64 "sudo apt install qemu-system-x86"; need qemu-img "sudo apt install qemu-utils"
   need swtpm "sudo apt install swtpm swtpm-tools"; need cloud-localds "sudo apt install cloud-image-utils"
   need ssh "sudo apt install openssh-client"
@@ -131,12 +154,12 @@ ${add}  sudo apparmor_parser -r /etc/apparmor.d/usr.bin.swtpm"
     die "swtpm did not start"
   fi
   log "booting (KVM, $LH_VM_CPUS CPUs, $LH_VM_MEM MiB, ssh on 127.0.0.1:$LH_VM_SSH_PORT)"
-  qemu-system-x86_64 -enable-kvm -cpu host -smp "$LH_VM_CPUS" -m "$LH_VM_MEM" \
+  qemu-system-x86_64 -enable-kvm -cpu host -smp "$LH_VM_CPUS" -m "$LH_VM_MEM" "${usb[@]}" \
     -drive file="$disk",if=virtio,format=qcow2 -drive file="$seed",if=virtio,format=raw,readonly=on \
     -netdev user,id=n0,hostfwd=tcp:127.0.0.1:"$LH_VM_SSH_PORT"-:22 -device virtio-net-pci,netdev=n0 \
     -chardev socket,id=chrtpm,path="$LH_VM_DIR/swtpm.sock" -tpmdev emulator,id=tpm0,chardev=chrtpm \
     -device tpm-tis,tpmdev=tpm0 \
-    -vga virtio -display none -monitor unix:"$LH_VM_DIR/monitor.sock",server,nowait \
+    -vga virtio "${display[@]}" -monitor unix:"$LH_VM_DIR/monitor.sock",server,nowait \
     -serial file:"$LH_VM_DIR/console.log" -pidfile "$pidfile" -daemonize
   log "waiting for ssh (first boot installs packages: a few minutes)"
   for _ in $(seq 120); do
