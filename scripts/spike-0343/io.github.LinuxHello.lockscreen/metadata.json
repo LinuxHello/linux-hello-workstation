@@ -1,0 +1,12 @@
+{
+    "KPackageStructure": "Plasma/Shell",
+    "KPlugin": {
+        "Id": "io.github.LinuxHello.lockscreen",
+        "Name": "Linux Hello lock screen (spike 0343)",
+        "Description": "Plasma's desktop with Linux Hello's method tiles on the lock screen",
+        "License": "GPL-2.0+"
+    },
+    "X-KDE-ParentApp": "org.kde.plasmashell",
+    "X-Plasma-APIVersion": "2",
+    "X-Plasma-FallbackPackage": "org.kde.plasma.desktop"
+}
