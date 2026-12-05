@@ -64,7 +64,7 @@ help:
 	@echo "  make vm-move TO=/dir      move every VM (stopped) to another root and write it into that file"
 	@echo "  make vm-test-agent        install the Agent with its bus policy, unit and AppArmor profile in the VM and test the confinement"
 	@echo "  make vm-test-agent-all    the same on every release (boots each VM; the images must be downloaded)"
-	@echo "  make vm-test-fingerprint  the fingerprint method against the real fprintd in the VM (installs fprintd there; virtual finger)"
+	@echo "  make vm-test-fingerprint  the fingerprint method against the real fprintd in the VM (installs fprintd there; virtual finger; needs VM_RELEASE=26.04)"
 	@echo "  make vm-test-pam-sudo     the PAM module in real sudo: right, wrong and empty PIN, stopped Agent; Ubuntu 26.04 VM"
 	@echo "  make vm-test-pin          the whole PIN chain in the VM (Agent, TPM provider, linuxhello-ctl pin set and change); Ubuntu 26.04 VM"
 	@echo "  make vm-test-provider     install the TPM provider with its unit and AppArmor profile in the VM and test it on the VM's TPM (the VM must be of this machine's release: it is a dynamic binary)"
