@@ -6,6 +6,8 @@
 #
 #   scripts/vm-test-fingerprint.sh     build, install, test (VM must be up: make vm-up)
 #
+# Needs Ubuntu 26.04 in the VM (polkit 125 or later); on 24.04 it stops and says so.
+#
 # It changes only the VM, and downloads only into it: fprintd and python3-dbus from the VM's Ubuntu
 # archive. Run it on a release for which the Agent's static build is fine (any).
 set -euo pipefail
@@ -17,6 +19,12 @@ musl=x86_64-unknown-linux-musl
 
 bash "$vm" status | grep -q '^running' || die "the VM is not running: make vm-up"
 
+# The Agent's polkit rule for fprintd needs polkit 125 or later, which reports the caller's systemd unit
+# (linux-hello#372); with Ubuntu 24.04's polkit 124 it answers nobody and every finger is refused.
+polkit=$(bash "$vm" ssh "dpkg-query -W -f='\${Version}' polkitd 2>/dev/null" | cut -d- -f1)
+[[ "$polkit" =~ ^[0-9]+$ && "$polkit" -ge 125 ]] \
+  || die "polkit ${polkit:-(none)} in the VM; the fingerprint needs 125 or later: make vm-test-fingerprint VM_RELEASE=26.04"
+
 log "building the Agent (static)"
 (cd "$CLONE_DIR" && cargo build --release --target "$musl" -p linuxhello-agent) || die "build failed"
 
@@ -26,7 +34,7 @@ copy() { bash "$vm" ssh "cat > ~/fp-test/$2" < "$1"; }
 copy "$CLONE_DIR/target/$musl/release/linuxhello-agent" "target/$musl/release/linuxhello-agent"
 for f in dbus/io.github.LinuxHello.Agent1.conf dbus/io.github.LinuxHello.Agent1.service \
          systemd/linuxhello-agent.service systemd/linuxhello.sysusers \
-         apparmor/linuxhello-agent polkit/50-linuxhello-agent.rules; do
+         apparmor/linuxhello-agent polkit/50-linuxhello-agent.rules polkit/io.github.LinuxHello.policy; do
   copy "$sec/$f" "security/$f"
 done
 copy "$CLONE_DIR/scripts/ci/fingerprint-real.sh" scripts/ci/fingerprint-real.sh
