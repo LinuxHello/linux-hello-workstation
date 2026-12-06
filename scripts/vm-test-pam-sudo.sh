@@ -21,6 +21,9 @@ source "$(dirname "$0")/../common.sh"
 
 vm="$(dirname "$0")/vm.sh"
 musl=x86_64-unknown-linux-musl
+# The face helper (linux-hello#272), where the checkout has it: the installer of linux-hello from #480 on
+# installs it, and refuses to go on without it.
+face_pkg=; [[ -d "$CLONE_DIR/crates/linuxhello-face-helper" ]] && face_pkg="-p linuxhello-face-helper"
 t=pam-sudo-test
 check=${1:-pam-sudo}
 [[ $check == pam-sudo || $check == pam-contexts ]] || die "usage: scripts/vm-test-pam-sudo.sh [pam-sudo|pam-contexts]"
@@ -30,7 +33,7 @@ bash "$vm" status | grep -q '^running' || die "the VM is not running: make vm-up
 
 log "building the Agent and the CLI (static), the provider and the PAM module (this release)"
 (cd "$CLONE_DIR" \
-  && cargo build --release --target "$musl" -p linuxhello-agent -p linuxhello-ctl \
+  && cargo build --release --target "$musl" -p linuxhello-agent -p linuxhello-ctl $face_pkg \
   && cargo build --release -p linuxhello-tpm-provider -p pam-linuxhello) || die "build failed"
 
 log "copying the files into the VM"
@@ -38,6 +41,7 @@ bash "$vm" ssh "rm -rf ~/$t && mkdir -p ~/$t/scripts/ci ~/$t/scripts/prototype ~
 copy() { bash "$vm" ssh "cat > ~/$t/$2" < "$CLONE_DIR/$1"; }
 copy "target/$musl/release/linuxhello-agent" "target/$musl/release/linuxhello-agent"
 copy "target/$musl/release/linuxhello-ctl" "target/$musl/release/linuxhello-ctl"
+[[ -n "$face_pkg" ]] && copy "target/$musl/release/linuxhello-face-helper" "target/$musl/release/linuxhello-face-helper"
 copy target/release/linuxhello-tpm-provider target/release/linuxhello-tpm-provider
 copy target/release/libpam_linuxhello.so target/release/libpam_linuxhello.so
 for f in dbus/io.github.LinuxHello.Agent1.conf dbus/io.github.LinuxHello.Agent1.service \
@@ -47,7 +51,10 @@ for f in dbus/io.github.LinuxHello.Agent1.conf dbus/io.github.LinuxHello.Agent1.
 done
 # The reset action and the notification's autostart entry, where the checkout has them (the installer
 # of linux-hello from #333 and #334 on installs both).
-for f in security/polkit/io.github.LinuxHello.policy plasma/autostart/linuxhello-notify.desktop; do
+for f in security/polkit/io.github.LinuxHello.policy plasma/autostart/linuxhello-notify.desktop \
+         security/apparmor/linuxhello-face-helper security/apparmor/linuxhello-face-enrol \
+         security/systemd/linuxhello-face.socket security/systemd/linuxhello-face@.service \
+         security/systemd/linuxhello-face-enrol.socket security/systemd/linuxhello-face-enrol@.service; do
   [[ -f "$CLONE_DIR/$f" ]] && copy "$f" "$f"
 done
 # The installer, everything it reads beside it (pam-insert.awk, lock-screen-pam.sh, the PAM files)
