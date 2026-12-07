@@ -18,7 +18,7 @@ BACKLOG := $(CLONE_DIR)/scripts/backlog/backlog.sh
 .DEFAULT_GOAL := help
 .PHONY: help next backlog backlog-check triage board map labels signoff \
         claude-gpu claude-cpu tpm-dev-deps adr-tools adr vm-deps vm-image vm-up vm-ssh vm-sync vm-down vm-reset vm-status \
-        vm-test-agent vm-test-agent-all vm-test-pin vm-test-pam-sudo vm-test-pam-contexts vm-test-fingerprint vm-test-face vm-test-provider vm-test-pam vm-test-greetd vm-desktop vm-test-greeter vm-test-lock-screen-shell vm-root vm-move vm-test-rpbind vm-test-uhid vm-test-uhid-session vm-test-prompt-launch vm-test-prompt-identity vm-test-uvup image-check image-mirror implement implement-next draft-brief draft-next-brief draft-adr memory-venv memory-index memory-query memory-stats memory-expire models models-unload implementer-env reset test history-clean \
+        vm-test-agent vm-test-agent-all vm-test-pin vm-test-pam-sudo vm-test-pam-contexts vm-test-unlock-window vm-test-fingerprint vm-test-face vm-test-provider vm-test-pam vm-test-greetd vm-desktop vm-test-greeter vm-test-lock-screen-shell vm-root vm-move vm-test-rpbind vm-test-uhid vm-test-uhid-session vm-test-prompt-launch vm-test-prompt-identity vm-test-uvup image-check image-mirror implement implement-next draft-brief draft-next-brief draft-adr memory-venv memory-index memory-query memory-stats memory-expire models models-unload implementer-env reset test history-clean \
         all preflight org repo seed protect security sonar verify
 
 help:
@@ -67,6 +67,7 @@ help:
 	@echo "  make vm-test-fingerprint  the fingerprint method against the real fprintd in the VM (installs fprintd there; virtual finger; needs VM_RELEASE=26.04)"
 	@echo "  make vm-test-face HOWDY_DEB=<deb> FACE_IMAGE=<picture>  the face method against the real Howdy 3 in the VM (loopback camera; needs VM_RELEASE=26.04)"
 	@echo "  make vm-test-pam-sudo     the PAM module in real sudo: right, wrong and empty PIN, stopped Agent; Ubuntu 26.04 VM"
+	@echo "  make vm-test-unlock-window the unlock window in the TPM: opened by the lock screen's PIN, closed by lock, logout, Agent start and reboot; Ubuntu 26.04 VM"
 	@echo "  make vm-test-pin          the whole PIN chain in the VM (Agent, TPM provider, linuxhello-ctl pin set and change); Ubuntu 26.04 VM"
 	@echo "  make vm-test-provider     install the TPM provider with its unit and AppArmor profile in the VM and test it on the VM's TPM (the VM must be of this machine's release: it is a dynamic binary)"
 	@echo "  make vm-test-pam vm-test-rpbind vm-test-uhid          spike 0007 at runtime: which bus a process reaches from inside sudo and a root PAM caller"
@@ -191,6 +192,7 @@ vm-test-agent: ; @bash scripts/vm-test-agent.sh
 vm-test-pin: ; @bash scripts/vm-test-pin.sh
 vm-test-pam-sudo: ; @bash scripts/vm-test-pam-sudo.sh
 vm-test-pam-contexts: ; @bash scripts/vm-test-pam-sudo.sh pam-contexts
+vm-test-unlock-window: ; @bash scripts/vm-test-pam-sudo.sh unlock-window
 vm-test-fingerprint: ; @bash scripts/vm-test-fingerprint.sh
 vm-test-face: ; @HOWDY_DEB='$(HOWDY_DEB)' FACE_IMAGE='$(FACE_IMAGE)' bash scripts/vm-test-face.sh
 vm-test-provider: ; @bash scripts/vm-test-provider.sh

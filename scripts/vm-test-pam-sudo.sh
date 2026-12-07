@@ -8,6 +8,11 @@
 #   scripts/vm-test-pam-sudo.sh                build, install, test (VM must be up: make vm-up)
 #   scripts/vm-test-pam-sudo.sh pam-contexts   the same with scripts/ci/pam-contexts.sh: the login,
 #                                              lock-screen and sudo stacks driven by pamtester
+#   scripts/vm-test-pam-sudo.sh unlock-window  the same with scripts/ci/unlock-window.sh: the unlock
+#                                              window in the TPM opened by the lock screen's PIN and
+#                                              closed by a lock, a logout and the Agent's start; then
+#                                              it reboots the VM and checks that the boot emptied it
+#                                              (ADR-0029, linux-hello#502)
 #
 # Both run their attempts in a console login on the VM's tty5, because the module offers Linux Hello
 # to sudo only in a session at the machine and ssh is remote (linux-hello#434).
@@ -26,7 +31,7 @@ musl=x86_64-unknown-linux-musl
 face_pkg=; [[ -d "$CLONE_DIR/crates/linuxhello-face-helper" ]] && face_pkg="-p linuxhello-face-helper"
 t=pam-sudo-test
 check=${1:-pam-sudo}
-[[ $check == pam-sudo || $check == pam-contexts ]] || die "usage: scripts/vm-test-pam-sudo.sh [pam-sudo|pam-contexts]"
+[[ $check == pam-sudo || $check == pam-contexts || $check == unlock-window ]] || die "usage: scripts/vm-test-pam-sudo.sh [pam-sudo|pam-contexts|unlock-window]"
 
 bash "$vm" status | grep -q '^running' || die "the VM is not running: make vm-up"
 [[ -f "$CLONE_DIR/scripts/ci/$check.sh" ]] || die "$CLONE_DIR has no scripts/ci/$check.sh (CLONE_DIR=<a checkout with the PAM module>)"
@@ -66,4 +71,17 @@ done
 
 
 log "installing and testing in the VM"
-bash "$vm" ssh "cd ~/$t && chmod +x target/$musl/release/* target/release/linuxhello-tpm-provider && LH_CONFINEMENT_INSTALL=yes bash scripts/ci/$check.sh"
+rc=0
+bash "$vm" ssh "cd ~/$t && chmod +x target/$musl/release/* target/release/linuxhello-tpm-provider && LH_CONFINEMENT_INSTALL=yes bash scripts/ci/$check.sh" || rc=$?
+
+# The unlock window must not survive a boot: the TPM empties it at its start-up, without the Agent.
+if [[ $check == unlock-window ]]; then
+  log "rebooting the VM with the window open"
+  bash "$vm" ssh 'sudo systemctl reboot' || true
+  sleep 5
+  up=
+  for _ in $(seq 90); do bash "$vm" ssh true 2>/dev/null && { up=1; break; }; sleep 2; done
+  [[ -n "$up" ]] || die "the VM did not come back after the reboot"
+  bash "$vm" ssh "cd ~/$t && LH_CONFINEMENT_INSTALL=yes bash scripts/ci/$check.sh reboot" || rc=$?
+fi
+exit "$rc"
