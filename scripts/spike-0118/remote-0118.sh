@@ -24,8 +24,8 @@ evq() { tail -n +$((N0 + 1)) $EV | python3 -c "import sys,json; es=[json.loads(l
 
 base() {   # what spike 0120's provisioning gives, without its Playwright browsers
   need=""; for p in fido2-tools xdotool python3-tk x11-utils imagemagick python3-venv xvfb flatpak; do dpkg -s $p >/dev/null 2>&1 || need="$need $p"; done
-  [ -n "$need" ] && { info "installing:$need"; apt-get update -qq >/dev/null 2>&1; apt-get install -y -qq $need >/dev/null 2>&1; }
-  [ -x $PY ] || sudo -u lh python3 -m venv /home/lh/pw
+  [[ -n "$need" ]] && { info "installing:$need"; apt-get update -qq >/dev/null 2>&1; apt-get install -y -qq $need >/dev/null 2>&1; }
+  [[ -x $PY ]] || sudo -u lh python3 -m venv /home/lh/pw
   $PY -c "import playwright, fido2, selenium" 2>/dev/null || sudo -u lh /home/lh/pw/bin/pip install -q -U playwright fido2 selenium
   modprobe uhid 2>/dev/null
   install -D -m755 $H/lh-prompt-stub /usr/local/libexec/linuxhello/lh-prompt-stub
@@ -38,7 +38,7 @@ base() {   # what spike 0120's provisioning gives, without its Playwright browse
 setup() {
   base
   # Chrome stable: the .deb from Google, then its own apt source keeps it current.
-  command -v google-chrome >/dev/null || { d=$(mktemp -d) && curl -fsSL -o "$d/chrome.deb" https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb && apt-get install -y -qq "$d/chrome.deb" >/dev/null 2>&1; rm -rf "$d"; }
+  command -v google-chrome >/dev/null || { d=$(mktemp -d) && curl -fsSL --proto '=https' --tlsv1.2 -o "$d/chrome.deb" https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb && apt-get install -y -qq "$d/chrome.deb" >/dev/null 2>&1; rm -rf "$d"; }
   apt-get update -qq >/dev/null 2>&1; apt-get install -y -qq --only-upgrade google-chrome-stable >/dev/null 2>&1
   snap list chromium >/dev/null 2>&1 || snap install chromium >/dev/null 2>&1
   snap list firefox >/dev/null 2>&1 || snap install firefox >/dev/null 2>&1
@@ -61,7 +61,8 @@ daemon() {   # spike 0120's authenticator in sensor mode, and the person who tou
   rm -rf /var/lib/lhctap2; mkdir -p /var/lib/lhctap2; tpm2_dictionarylockout --clear-lockout >/dev/null 2>&1
   ( cd $H && env -i PATH=/usr/bin:/bin LH_PIN=123456 LH_MODE=sensor LH_GESTURE_TIMEOUT=20 "LH_PROMPT_LABEL=lh-prompt-stub (enforce)" nohup python3 lhctap2.py > /var/lib/lhctap2/daemon.log 2>&1 & )
   for _ in $(seq 40); do fido2-token -L 2>/dev/null | grep -qi "product=0xf1d0" && break; sleep 0.5; done
-  chmod 666 /dev/hidraw* 2>/dev/null
+  # Only the virtual authenticator's node, and only for lh, who runs the browsers.
+  for n in $(fido2-token -L 2>/dev/null | grep -i "product=0xf1d0" | cut -d: -f1); do chown lh "$n"; chmod 600 "$n"; done
   aslh bash -c "cd $H && nohup python3 lhuser.py touch 123456 >\$HOME/user-118.log 2>&1 &"; sleep 1; mark
 }
 
