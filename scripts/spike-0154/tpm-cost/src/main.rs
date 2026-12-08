@@ -4,13 +4,17 @@
 //! whose password is the PIN) is loaded under the storage primary; the user's HMAC key H is loaded
 //! under R; `TPM2_HMAC(H, SHA-256(rpId))` gives the credential key's password; the credential key C
 //! (ECC P-256) is loaded under R and signs. The probe makes R, H and C once, as enrolment and
-//! `makeCredential` would, then measures three ways to do the assertion:
+//! `makeCredential` would, then measures five ways to do the assertion:
 //!
 //!   A  load everything for each request (R, H, C), then flush it;
 //!   B  keep R and H loaded while the session is unlocked; load and flush only C;
 //!   C  save R's and H's contexts once (`ContextSave`), and load them back for each request;
 //!   D  as C, with one salted session kept open (`continueSession`) for the HMAC, the load and the
-//!      signature, instead of one session for each.
+//!      signature, instead of one session for each;
+//!   E  as D, with the primary flushed, so no object stays loaded between assertions.
+//!
+//! Then what each object kept loaded adds to a command that uses none of them (GetRandom with 0 to
+//! 3 objects loaded): through a resource manager, the cost of restoring and saving them.
 //!
 //! Then two requests at once (only through a resource manager, `device:/dev/tpmrm0`), and how many
 //! credential keys can be loaded side by side before the TPM runs out of object slots.
@@ -43,7 +47,7 @@ use tss_esapi::structures::{
     SymmetricDefinitionObject,
 };
 use tss_esapi::tss2_esys::{TPM2B_DIGEST, TPMT_TK_HASHCHECK};
-use tss_esapi::utils::create_restricted_decryption_rsa_public;
+use tss_esapi::utils::{create_restricted_decryption_rsa_public, TpmsContext};
 use tss_esapi::{Context, TctiNameConf};
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
@@ -346,58 +350,33 @@ fn run() -> Res<()> {
     let mut totals_d = Vec::new();
     for _ in 0..runs {
         let t = Instant::now();
-        let r: KeyHandle = d
-            .time("ContextLoad R", || Ok(ctx.context_load(r_saved.clone())?))?
-            .into();
-        ctx.tr_set_auth(r.into(), pin.clone())?;
-        let h: KeyHandle = d
-            .time("ContextLoad H", || Ok(ctx.context_load(h_saved.clone())?))?
-            .into();
-        let s = d.time("StartAuthSession, salted to R, continued", || {
-            session_continued(&mut ctx, r)
-        })?;
-        let value = d.time("HMAC(H, SHA-256(rpId))", || {
-            Ok(ctx.execute_with_session(Some(s), |c| {
-                c.hmac(h.into(), rp_hash()?, HashingAlgorithm::Sha256)
-            })?)
-        })?;
-        d.time("FlushContext H", || Ok(ctx.flush_context(h.into())?))?;
-        let c = d.time("Load C under R (PIN)", || {
-            Ok(ctx.execute_with_session(Some(s), |c| {
-                c.load(r, c_blobs.1.clone(), c_blobs.0.clone())
-            })?)
-        })?;
-        ctx.tr_set_auth(c.into(), Auth::try_from(value.value().to_vec())?)?;
-        let (attributes, mask) = SessionAttributesBuilder::new()
-            .with_continue_session(true)
-            .with_decrypt(true)
-            .with_encrypt(false)
-            .build();
-        ctx.tr_sess_set_attributes(s, attributes, mask)?;
-        let digest =
-            Digest::try_from(Sha256::digest(b"authenticatorData || clientDataHash").to_vec())?;
-        d.time("Sign with C (ECDSA P-256)", || {
-            Ok(ctx.execute_with_session(Some(s), |x| {
-                x.sign(
-                    c,
-                    digest.clone(),
-                    SignatureScheme::EcDsa {
-                        hash_scheme: HashScheme::new(HashingAlgorithm::Sha256),
-                    },
-                    null_ticket()?,
-                )
-            })?)
-        })?;
-        d.time("FlushContext session", || {
-            end(&mut ctx, s);
-            Ok(())
-        })?;
-        d.time("FlushContext C", || Ok(ctx.flush_context(c.into())?))?;
-        d.time("FlushContext R", || Ok(ctx.flush_context(r.into())?))?;
+        assertion_d(&mut ctx, &mut d, &r_saved, &h_saved, &pin, &c_blobs)?;
         totals_d.push(t.elapsed());
     }
     d.print("D. as C, with one continued session for HMAC, Load C and Sign");
     total("D", &totals_d);
+
+    // ---- E: as D, with the primary flushed. R's context is saved, so nothing in the assertion needs
+    // the primary; through a resource manager every object a connection keeps loaded is restored and
+    // saved around each command, so one object fewer should make every command cheaper.
+    let p_saved = ctx.context_save(primary.into())?;
+    flush(&mut ctx, primary.into());
+    let mut e = Times::default();
+    let mut totals_e = Vec::new();
+    for _ in 0..runs {
+        let t = Instant::now();
+        assertion_d(&mut ctx, &mut e, &r_saved, &h_saved, &pin, &c_blobs)?;
+        totals_e.push(t.elapsed());
+    }
+    e.print("E. as D, with the primary flushed (no object loaded between assertions)");
+    total("E", &totals_e);
+
+    // ---- what each loaded object adds to a command that uses none of them
+    let (primary_back, overhead) = per_object(&mut ctx, p_saved, &r_saved, &h_saved, runs)?;
+    primary = primary_back;
+    overhead.print(
+        "GetRandom(8), a command that uses no object, with 0 to 3 objects loaded on the connection",
+    );
 
     // ---- two requests at once
     if tcti.starts_with("device:") {
@@ -451,6 +430,94 @@ fn describe(ctx: &mut Context, tcti: &str) -> Res<()> {
     println!("TPM: manufacturer {manufacturer:?}, vendor string {vendor:?}, firmware {:x}.{:x}.{:x}.{:x}, through {}",
         fw1 >> 16, fw1 & 0xffff, fw2 >> 16, fw2 & 0xffff, tcti.split(':').next().unwrap_or(""));
     Ok(())
+}
+
+/// Strategy D, one assertion: ContextLoad R and H, one continued salted session for the HMAC, the
+/// load of C and the signature; H flushed before C is loaded; everything flushed at the end.
+fn assertion_d(
+    ctx: &mut Context,
+    t: &mut Times,
+    r_saved: &TpmsContext,
+    h_saved: &TpmsContext,
+    pin: &Auth,
+    c_blobs: &(Public, Private),
+) -> Res<()> {
+    let r: KeyHandle = t
+        .time("ContextLoad R", || Ok(ctx.context_load(r_saved.clone())?))?
+        .into();
+    ctx.tr_set_auth(r.into(), pin.clone())?;
+    let h: KeyHandle = t
+        .time("ContextLoad H", || Ok(ctx.context_load(h_saved.clone())?))?
+        .into();
+    let s = t.time("StartAuthSession, salted to R, continued", || {
+        session_continued(ctx, r)
+    })?;
+    let value = t.time("HMAC(H, SHA-256(rpId))", || {
+        Ok(ctx.execute_with_session(Some(s), |c| {
+            c.hmac(h.into(), rp_hash()?, HashingAlgorithm::Sha256)
+        })?)
+    })?;
+    t.time("FlushContext H", || Ok(ctx.flush_context(h.into())?))?;
+    let c = t.time("Load C under R (PIN)", || {
+        Ok(ctx.execute_with_session(Some(s), |c| c.load(r, c_blobs.1.clone(), c_blobs.0.clone()))?)
+    })?;
+    ctx.tr_set_auth(c.into(), Auth::try_from(value.value().to_vec())?)?;
+    let (attributes, mask) = SessionAttributesBuilder::new()
+        .with_continue_session(true)
+        .with_decrypt(true)
+        .with_encrypt(false)
+        .build();
+    ctx.tr_sess_set_attributes(s, attributes, mask)?;
+    let digest = Digest::try_from(Sha256::digest(b"authenticatorData || clientDataHash").to_vec())?;
+    t.time("Sign with C (ECDSA P-256)", || {
+        Ok(ctx.execute_with_session(Some(s), |x| {
+            x.sign(
+                c,
+                digest.clone(),
+                SignatureScheme::EcDsa {
+                    hash_scheme: HashScheme::new(HashingAlgorithm::Sha256),
+                },
+                null_ticket()?,
+            )
+        })?)
+    })?;
+    t.time("FlushContext session", || {
+        end(ctx, s);
+        Ok(())
+    })?;
+    t.time("FlushContext C", || Ok(ctx.flush_context(c.into())?))?;
+    t.time("FlushContext R", || Ok(ctx.flush_context(r.into())?))?;
+    Ok(())
+}
+
+/// Times GetRandom, which touches no object, with 0, 1, 2 and 3 objects loaded on this connection
+/// (nothing, then the primary, R and H, brought back from their saved contexts). Through a resource
+/// manager the difference between the rows is what restoring and saving each object costs; on a
+/// socket TPM the rows should be the same. Returns the primary, loaded again.
+fn per_object(
+    ctx: &mut Context,
+    p_saved: TpmsContext,
+    r_saved: &TpmsContext,
+    h_saved: &TpmsContext,
+    runs: usize,
+) -> Res<(KeyHandle, Times)> {
+    let mut t = Times::default();
+    let random = |ctx: &mut Context, t: &mut Times, n: usize| -> Res<()> {
+        for _ in 0..runs {
+            t.time(&format!("{n} objects loaded"), || Ok(ctx.get_random(8)?))?;
+        }
+        Ok(())
+    };
+    random(ctx, &mut t, 0)?;
+    let primary: KeyHandle = ctx.context_load(p_saved)?.into();
+    random(ctx, &mut t, 1)?;
+    let r = ctx.context_load(r_saved.clone())?;
+    random(ctx, &mut t, 2)?;
+    let h = ctx.context_load(h_saved.clone())?;
+    random(ctx, &mut t, 3)?;
+    flush(ctx, h);
+    flush(ctx, r);
+    Ok((primary, t))
 }
 
 /// Strategy A: one assertion that loads R, H and C, and flushes them after.

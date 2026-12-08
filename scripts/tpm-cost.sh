@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Spike linux-hello#154: what one passkey assertion costs on a TPM, command by command, for four ways
+# Spike linux-hello#154: what one passkey assertion costs on a TPM, command by command, for five ways
 # of loading the keys (scripts/spike-0154/tpm-cost). Builds the probe, then:
 #
 #   scripts/tpm-cost.sh                          on a fresh software TPM (swtpm) started and stopped here
