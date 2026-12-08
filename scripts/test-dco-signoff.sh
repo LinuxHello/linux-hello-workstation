@@ -102,5 +102,35 @@ if [[ $status != 0 ]] && grep -q 'is not a clone with an origin remote' <<<"$out
 run yes abc
 if [[ $status != 0 ]] && grep -q 'usage:' <<<"$out"; then ok "a non-numeric PR is a usage error"; else nok "usage error" "status $status: $out"; fi
 
+# 7. A PR that merged its base in to resolve a conflict: the merge has no sign-off. Signing off must not
+#    replay the merge (that conflicts again): the merge keeps both parents and its tree, the signed-off
+#    commit before it is left as it is, and only the merge's message gains the sign-off.
+git init -q --bare "$work/mrg.git"
+git clone -q "$work/mrg.git" "$work/clone-mrg" 2>/dev/null
+(
+  cd "$work/clone-mrg"
+  git config commit.gpgsign true
+  printf 'a\nb\n' >f; git add f; git commit -q -s -m base; git push -q origin main
+  git switch -q -c feature; printf 'a\nfeature\n' >f; git commit -q -s -am "work"
+  git switch -q main; printf 'a\nmain\n' >f; git commit -q -s -am "base moved"; git push -q origin main
+  git switch -q feature; git merge -q main >/dev/null 2>&1 || true
+  printf 'a\nboth\n' >f; git add f; git commit -q -m "Merge main into feature"
+  git push -q origin feature; git switch -q main
+  git remote set-url origin "git@github.com:LinuxHello/linux-hello-architecture.git"
+  git config "url.$work/mrg.git.insteadOf" "git@github.com:LinuxHello/linux-hello-architecture.git"
+)
+work_before=$(git -C "$work/mrg.git" rev-parse feature~1)
+tree_before=$(git -C "$work/mrg.git" rev-parse 'feature^{tree}')
+CLONE_DIR="$work/clone-mrg" run yes 9 linux-hello-architecture
+if [[ $status == 0 ]] \
+   && [[ "$(git -C "$work/mrg.git" rev-list --parents -n 1 feature | wc -w)" == 3 ]] \
+   && [[ "$(git -C "$work/mrg.git" rev-parse feature^1)" == "$work_before" ]] \
+   && [[ "$(git -C "$work/mrg.git" rev-parse feature^2)" == "$(git -C "$work/mrg.git" rev-parse main)" ]] \
+   && [[ "$(git -C "$work/mrg.git" rev-parse 'feature^{tree}')" == "$tree_before" ]] \
+   && git -C "$work/mrg.git" log -1 --format=%B feature | grep -q '^Signed-off-by: Dev <dev@example.com>$' \
+   && [[ "$(git -C "$work/mrg.git" log -1 --format=%B feature | grep -c '^Signed-off-by:')" == 1 ]] \
+   && [[ "$(git -C "$work/mrg.git" cat-file -p feature | grep -c '^gpgsig')" == 1 ]]
+then ok "signs off a merge of the base without replaying it: same parents, same tree"; else nok "merge of the base" "status $status: $out"; fi
+
 echo "$pass passed, $fail failed"
 [[ $fail -eq 0 ]]
