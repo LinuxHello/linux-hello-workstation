@@ -37,7 +37,7 @@
 
 | You see | What probably happened | Do |
 | :-- | :-- | :-- |
-| A **review** issue, and `make next` says every pull request that mentions it is merged | The work merged but nobody closed the issue | If the work is done, close it: `gh issue close <n> --repo LinuxHello/linux-hello` |
+| A **review** issue, and `make next` says every pull request that references it is merged (GitHub recorded a cross-reference from a PR in linux-hello) | The work merged but nobody closed the issue | If the work is done, close it: `gh issue close <n> --repo LinuxHello/linux-hello` |
 | A **brief** issue whose remaining parts wait on other issues | An umbrella issue: nothing is left to brief now | Give it blocked-by links ([guide 6](06-triage-and-labels.md)); it drops out of the list |
 | A **review** issue with "no PR found" | The `status:in-review` label is wrong | Set its real status in `issues/triage.tsv` and `make triage APPLY=1` |
 | Nothing at all, but you expected work | Everything is blocked, or in a lane for someone else | `make backlog` shows the whole order |

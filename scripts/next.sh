@@ -4,6 +4,12 @@
 # decide, and the commands. A review-lane issue is checked against its pull requests: one whose PRs
 # are all merged is reported as stale, not as waiting for review.
 #
+# A PR belongs to an issue when GitHub recorded a cross-reference from that PR to the issue (the
+# issue's timeline API, event cross-referenced, source a PR in $REPO_SLUG). GitHub's own parser
+# writes that event for #n, owner/repo#n and issue URLs, and not for a number that only appears in
+# a link to another repository. A text search for the number (gh pr list --search n) matched
+# Dependabot release notes that link another project's issue n, so it is not used.
+#
 #   scripts/next.sh <path to backlog.sh>
 set -euo pipefail
 backlog=${1:?usage: next.sh <path to backlog.sh>}
@@ -14,7 +20,7 @@ printf '%s\n' "$out"
 
 # One block per issue: what it is, "You decide:" (what is left to the maintainer), and the commands.
 hint() {  # hint <lane> <issue>
-  local n=$2 prs open merged rc=0
+  local n=$2 prs open merged rc=0 filter
   case "$1" in
     implement)
       echo "  #$n  a brief is posted; the local model can implement it"
@@ -34,11 +40,15 @@ hint() {  # hint <lane> <issue>
       echo "        You decide: run it yourself, or defer it (priority later in issues/triage.tsv)"
       echo "        gh issue view $n --repo $REPO_SLUG       no command runs a spike for you; the make vm-* targets give a test VM" ;;
     review)
-      prs=$(gh pr list --repo "$REPO_SLUG" --search "$n" --state all --json number,state --jq '.[] | "\(.number) \(.state)"' 2>/dev/null) || rc=$?
+      # One "<number> <OPEN|MERGED|CLOSED>" line per PR in this repository that references issue n.
+      filter='.[] | select(.event == "cross-referenced" and .source.issue.pull_request != null
+        and .source.issue.repository.full_name == "'"$REPO_SLUG"'") | .source.issue
+        | "\(.number) \(if .pull_request.merged_at != null then "MERGED" elif .state == "open" then "OPEN" else "CLOSED" end)"'
+      prs=$(gh api --paginate "repos/$REPO_SLUG/issues/$n/timeline" --jq "$filter" 2>/dev/null | sort -un) || rc=$?
       if [[ $rc -ne 0 ]]; then
         echo "  #$n  a pull request is waiting for review (gh could not be asked which)"
         echo "        You decide: read it, then merge it or send it back"
-        echo "        gh pr list --repo $REPO_SLUG --search \"$n\" --state open"
+        echo "        gh issue view $n --repo $REPO_SLUG       its linked pull requests are in the issue's history"
         echo "        then: make signoff PR=<number>, then merge"
       else
         open=$(awk '$2 == "OPEN" {printf "%s#%s", sep, $1; sep=", "}' <<<"$prs")
@@ -50,11 +60,11 @@ hint() {  # hint <lane> <issue>
             echo "        gh pr view $pr --repo $REPO_SLUG    then: make signoff PR=$pr, then merge"
           done
         elif [[ -n "$merged" ]]; then
-          echo "  #$n  review: every pull request that mentions it is merged (${merged}); nothing is left to review"
+          echo "  #$n  review: every pull request that references it is merged (${merged}); nothing is left to review"
           echo "        You decide: if the issue's work is done, close it; its status label is stale"
           echo "        gh issue close $n --repo $REPO_SLUG"
         else
-          echo "  #$n  review: no PR found that mentions it"
+          echo "  #$n  review: no PR found that references it"
           echo "        You decide: the label may be wrong; set its status in issues/triage.tsv and run make triage APPLY=1"
         fi
       fi ;;

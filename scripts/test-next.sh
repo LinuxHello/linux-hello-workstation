@@ -31,19 +31,44 @@ untriaged  lead: set one status: and one priority: label
   #60   next    No labels
 OUT
 SH
-# gh pr list --search "<n>": prints the lines in $work/prs.<n> ("<number> <STATE>"), or fails when there is no file.
+# gh api repos/<slug>/issues/<n>/timeline --jq <filter>: runs the script's own filter with jq over the
+# fixture $work/timeline.<n>, or fails when there is no fixture. gh pr list --search answers with the
+# Dependabot PRs a bare text search for 138 found on 2026-12-08, so a return to it fails the tests.
 cat > "$work/bin/gh" <<'SH'
 #!/usr/bin/env bash
-n=""
-while [[ $# -gt 0 ]]; do [[ "$1" == --search ]] && n=$2; shift; done
-[[ -f "$STUB_DIR/prs.$n" ]] || exit 1
-cat "$STUB_DIR/prs.$n"
+if [[ "$1" == pr && "$2" == list ]]; then printf '515 OPEN\n519 OPEN\n'; exit 0; fi
+[[ "$1" == api ]] || exit 1
+path="" filter=""
+shift
+while [[ $# -gt 0 ]]; do
+  case "$1" in --jq) filter=$2; shift ;; --paginate) ;; *) path=$1 ;; esac
+  shift
+done
+[[ "$path" =~ ^repos/LinuxHello/linux-hello/issues/([0-9]+)/timeline$ ]] || exit 1
+f="$STUB_DIR/timeline.${BASH_REMATCH[1]}"
+[[ -f "$f" ]] || exit 1
+jq -r "$filter" "$f"
 SH
 chmod +x "$work/backlog.sh" "$work/bin/gh"
 export PATH="$work/bin:$PATH" STUB_DIR="$work"
-printf '165 MERGED\n163 MERGED\n' > "$work/prs.41"
-printf '170 OPEN\n160 MERGED\n' > "$work/prs.42"
-: > "$work/prs.43"
+
+# Timeline events: xref <number> <repo> <state> <merged_at|null> <is a PR: true|false>
+xref() {
+  local pr=null
+  [[ "$5" == true ]] && pr="{\"merged_at\": $([[ "$4" == null ]] && echo null || echo "\"$4\"")}"
+  printf '{"event":"cross-referenced","source":{"type":"issue","issue":{"number":%s,"state":"%s","repository":{"full_name":"%s"},"pull_request":%s}}}' "$1" "$3" "$2" "$pr"
+}
+lh=LinuxHello/linux-hello
+# 41: two merged PRs (one referenced twice), an issue that mentions it, a merged PR in another repository.
+printf '[%s,%s,%s,%s,%s,{"event":"labeled"}]' \
+  "$(xref 165 $lh closed 2026-12-06T16:46:30Z true)" "$(xref 163 $lh closed 2026-12-06T20:21:14Z true)" \
+  "$(xref 165 $lh closed 2026-12-06T16:46:30Z true)" "$(xref 132 $lh closed null false)" \
+  "$(xref 75 LinuxHello/linux-hello-architecture closed 2026-12-04T11:34:47Z true)" > "$work/timeline.41"
+# 42: one open PR, one merged PR, one PR closed without merging.
+printf '[%s,%s,%s]' "$(xref 170 $lh open null true)" "$(xref 160 $lh closed 2026-12-01T10:00:00Z true)" \
+  "$(xref 161 $lh closed null true)" > "$work/timeline.42"
+# 43: only issues and another repository's PR reference it (the #138 case: no PR of this repository).
+printf '[%s,%s]' "$(xref 210 $lh open null false)" "$(xref 75 LinuxHello/linux-hello-architecture closed 2026-12-04T11:34:47Z true)" > "$work/timeline.43"
 
 out=$(bash "$here/next.sh" "$work/backlog.sh")
 
@@ -61,15 +86,20 @@ check "a_review_issue_with_only_merged_prs_says_close_it" "$(grep -q 'merged' <<
 check "the_merged_prs_are_named_so_the_maintainer_can_check" "$(grep -q '#165' <<<"$b41" && grep -q '#163' <<<"$b41"; echo $?)"
 check "a_review_issue_with_an_open_pr_names_it_and_the_signoff_command" "$(grep -q 'make signoff PR=170' <<<"$b42" && ! grep -q 'gh issue close' <<<"$b42"; echo $?)"
 check "a_review_issue_with_no_pr_says_the_label_may_be_wrong" "$(grep -qi 'no pr' <<<"$b43" && grep -q 'triage.tsv' <<<"$b43"; echo $?)"
+check "a_text_search_match_is_not_taken_for_a_linked_pr" "$(! grep -qE '#515|#519' <<<"$out"; echo $?)"
+check "a_pr_in_another_repository_is_not_counted" "$(! grep -q '#75' <<<"$out"; echo $?)"
+check "an_issue_that_references_it_is_not_counted_as_a_pr" "$(! grep -qE '#132|#210' <<<"$b41$b43"; echo $?)"
+check "a_pr_referenced_twice_is_named_once" "$(grep -q '#165, #163\|#163, #165' <<<"$b41" && [[ $(grep -o '#165' <<<"$b41" | wc -l) -eq 1 ]]; echo $?)"
+check "a_pr_closed_without_merging_is_neither_open_nor_merged" "$(! grep -q '#161' <<<"$b42"; echo $?)"
 
 b20=$(block 20)
 check "a_brief_issue_says_what_to_check_before_writing_one" "$(grep -q 'blocked' <<<"$b20" && grep -q 'make draft-brief ISSUE=20' <<<"$b20"; echo $?)"
 check "a_brief_issue_says_to_set_the_status_to_ready_after_posting" "$(grep -q 'After you post it' <<<"$b20" && grep -q 'status ready' <<<"$b20" && grep -q 'not the comments' <<<"$b20"; echo $?)"
 
-rm "$work/prs.41" "$work/prs.42" "$work/prs.43"
+rm "$work/timeline.41" "$work/timeline.42" "$work/timeline.43"
 out=$(bash "$here/next.sh" "$work/backlog.sh")
 b42=$(block 42)
-check "a_failing_gh_does_not_break_the_hints" "$(grep -q 'You decide:' <<<"$b42" && grep -q 'gh pr list' <<<"$b42"; echo $?)"
+check "a_failing_gh_does_not_break_the_hints" "$(grep -q 'You decide:' <<<"$b42" && grep -q 'gh issue view 42' <<<"$b42" && ! grep -q 'nothing is left' <<<"$b42"; echo $?)"
 
 echo "$pass passed, $fail failed"
 [[ $fail -eq 0 ]]
