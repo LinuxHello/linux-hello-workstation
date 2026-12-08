@@ -1,0 +1,15 @@
+[package]
+name = "tpm-cost"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "LGPL-3.0-or-later"
+description = "Spike linux-hello#154: the TPM cost of one passkey assertion, per command and per key-loading strategy"
+
+[dependencies]
+# The revision linux-hello's Cargo.lock pins (its TEMPORARY [patch.crates-io], the backport of
+# parallaxsecond/rust-tss-esapi#707). Change it with linux-hello's pin.
+tss-esapi = { git = "https://github.com/atterdag/rust-tss-esapi", rev = "c5240d3836163d910b7ba2f194bd4eff768dbe53" }
+sha2 = "0.10"
+
+[workspace]
