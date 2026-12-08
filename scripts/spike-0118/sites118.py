@@ -14,9 +14,18 @@ with Playwright's connect_over_cdp; Firefox through Selenium and the geckodriver
 """
 import json, os, shutil, subprocess, sys, time
 
+BROWSERS = ("chrome", "chromium-snap", "chromium-flatpak", "firefox-snap")
+SITE_NAMES = ("webauthn.io", "webauthn.me", "yubico")
+ATTACHMENTS = ("all", "platform", "cross-platform")
+if len(sys.argv) < 4 or sys.argv[1] not in BROWSERS or sys.argv[2] not in SITE_NAMES \
+        or (len(sys.argv) > 4 and sys.argv[4] not in ATTACHMENTS):
+    sys.exit(f"usage: sites118.py {{{'|'.join(BROWSERS)}}} {{{'|'.join(SITE_NAMES)}}} USER [{'|'.join(ATTACHMENTS)}]")
 BROWSER, SITE, USER = sys.argv[1], sys.argv[2], sys.argv[3]
 ATTACH = sys.argv[4] if len(sys.argv) > 4 else "all"
 HOME = os.environ.get("HOME", "/home/lh")
+# Screenshots and browser logs go to a directory only this user can open, not to fixed names in /tmp.
+OUT = os.path.join(HOME, "s118", "out")
+os.makedirs(OUT, mode=0o700, exist_ok=True)
 PORT = 9222
 WAIT = 40
 UVPAA = """const r = {};
@@ -31,7 +40,7 @@ def say(step, result, detail=""):
 
 
 def screenshot(name):
-    subprocess.run(["import", "-display", ":99", "-window", "root", f"/tmp/s118-{BROWSER}-{SITE}-{name}.png"],
+    subprocess.run(["import", "-display", ":99", "-window", "root", os.path.join(OUT, f"{BROWSER}-{SITE}-{name}.png")],
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -48,7 +57,7 @@ class Cdp:
         cmd = {"chrome": ["/opt/google/chrome/chrome", "--no-sandbox"],
                "chromium-snap": ["/snap/bin/chromium"],
                "chromium-flatpak": ["flatpak", "run", "org.chromium.Chromium"]}[BROWSER] + flags
-        self.proc = subprocess.Popen(cmd, stdout=open(f"/tmp/s118-{BROWSER}.log", "w"), stderr=subprocess.STDOUT,
+        self.proc = subprocess.Popen(cmd, stdout=open(os.path.join(OUT, f"{BROWSER}.log"), "w"), stderr=subprocess.STDOUT,
                                      start_new_session=True)
         self.pw = sync_playwright().start()
         for _ in range(60):
@@ -87,7 +96,7 @@ class Gecko:
         o.binary_location = "/snap/firefox/current/usr/lib/firefox/firefox"
         o.add_argument("-profile"); o.add_argument(prof)
         self.d = webdriver.Firefox(options=o, service=Service(executable_path="/snap/bin/geckodriver",
-                                                              log_output=f"/tmp/s118-{BROWSER}.log"))
+                                                              log_output=os.path.join(OUT, f"{BROWSER}.log")))
         self.d.set_script_timeout(30)
         self.version = "Firefox " + self.d.capabilities.get("browserVersion", "?")
 

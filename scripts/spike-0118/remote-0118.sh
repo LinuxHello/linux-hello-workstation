@@ -31,14 +31,14 @@ base() {   # what spike 0120's provisioning gives, without its Playwright browse
   install -D -m755 $H/lh-prompt-stub /usr/local/libexec/linuxhello/lh-prompt-stub
   cp $H/lh-prompt-stub.apparmor /etc/apparmor.d/lh-prompt-stub && apparmor_parser -r /etc/apparmor.d/lh-prompt-stub
   loginctl enable-linger lh 2>/dev/null; systemctl start user@$(id -u lh).service 2>/dev/null
-  pgrep -x Xvfb >/dev/null || aslh bash -c 'nohup Xvfb :99 -screen 0 1280x800x24 >/tmp/xvfb.log 2>&1 &'
+  pgrep -x Xvfb >/dev/null || aslh bash -c 'nohup Xvfb :99 -screen 0 1280x800x24 >"$HOME/xvfb.log" 2>&1 &'
   sleep 1
 }
 
 setup() {
   base
   # Chrome stable: the .deb from Google, then its own apt source keeps it current.
-  command -v google-chrome >/dev/null || { curl -fsSL -o /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb && apt-get install -y -qq /tmp/chrome.deb >/dev/null 2>&1; }
+  command -v google-chrome >/dev/null || { d=$(mktemp -d) && curl -fsSL -o "$d/chrome.deb" https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb && apt-get install -y -qq "$d/chrome.deb" >/dev/null 2>&1; rm -rf "$d"; }
   apt-get update -qq >/dev/null 2>&1; apt-get install -y -qq --only-upgrade google-chrome-stable >/dev/null 2>&1
   snap list chromium >/dev/null 2>&1 || snap install chromium >/dev/null 2>&1
   snap list firefox >/dev/null 2>&1 || snap install firefox >/dev/null 2>&1
@@ -62,7 +62,7 @@ daemon() {   # spike 0120's authenticator in sensor mode, and the person who tou
   ( cd $H && env -i PATH=/usr/bin:/bin LH_PIN=123456 LH_MODE=sensor LH_GESTURE_TIMEOUT=20 "LH_PROMPT_LABEL=lh-prompt-stub (enforce)" nohup python3 lhctap2.py > /var/lib/lhctap2/daemon.log 2>&1 & )
   for _ in $(seq 40); do fido2-token -L 2>/dev/null | grep -qi "product=0xf1d0" && break; sleep 0.5; done
   chmod 666 /dev/hidraw* 2>/dev/null
-  aslh bash -c "cd $H && nohup python3 lhuser.py touch 123456 >/tmp/user.log 2>&1 &"; sleep 1; mark
+  aslh bash -c "cd $H && nohup python3 lhuser.py touch 123456 >\$HOME/user-118.log 2>&1 &"; sleep 1; mark
 }
 
 run1() {   # run1 BROWSER SITE [ATTACHMENT]
