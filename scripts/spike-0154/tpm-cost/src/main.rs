@@ -167,7 +167,7 @@ fn run() -> Res<()> {
         primaries.push(p);
         flush(&mut ctx, p.into());
     }
-    let primary = once.time(
+    let mut primary = once.time(
         "CreatePrimary storage RSA 2048 (each provider start)",
         || {
             Ok(ctx
@@ -265,6 +265,7 @@ fn run() -> Res<()> {
     end(&mut ctx, s);
     let mut b = Times::default();
     let mut totals_b = Vec::new();
+    let mut b_refused = false;
     for _ in 0..runs {
         let t = Instant::now();
         match rp_value(&mut ctx, &mut b, r, h)
@@ -273,6 +274,7 @@ fn run() -> Res<()> {
             Ok(()) => totals_b.push(t.elapsed()),
             Err(e) => {
                 println!("\nB refused: {e}");
+                b_refused = true;
                 break;
             }
         }
@@ -281,6 +283,36 @@ fn run() -> Res<()> {
     if !totals_b.is_empty() {
         total("B", &totals_b);
     }
+    // A refusal can leave the connection out of step with the TPM (the kernel resource manager
+    // answers ENOMEM and the response is lost). Close it, which flushes everything it held, and
+    // start again on a new one: the primary comes from the same template, so it is the same key
+    // and the blobs still load under it. Not timed.
+    let (r, h) = if b_refused {
+        drop(ctx);
+        ctx = Context::new(TctiNameConf::from_str(&tcti)?)?;
+        primary = ctx
+            .execute_with_nullauth_session(|c| {
+                c.create_primary(
+                    Hierarchy::Owner,
+                    storage_template()?,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            })?
+            .key_handle;
+        let r = load(&mut ctx, primary, &r_blobs)?;
+        ctx.tr_set_auth(r.into(), pin.clone())?;
+        let s = session(&mut ctx, r, true)?;
+        let h =
+            ctx.execute_with_session(Some(s), |c| c.load(r, h_blobs.1.clone(), h_blobs.0.clone()))?;
+        end(&mut ctx, s);
+        println!("(after the refusal, C onwards run on a new connection)");
+        (r, h)
+    } else {
+        (r, h)
+    };
 
     // ---- C: context save and load of R and H
     let r_saved = ctx.context_save(r.into())?;
