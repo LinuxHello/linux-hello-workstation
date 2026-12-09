@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Add the maintainer's DCO sign-off to commits on a PR branch that lack one, after he has reviewed them.
+# Add the maintainer's DCO sign-off to commits on a PR branch that lack one. Running it is the certification:
+# run it only for a pull request you have reviewed.
 #
 #   dco-signoff.sh <pr-number> [<repo> | <owner>/<repo>]
 #
@@ -8,9 +9,8 @@
 # The clone is $CLONE_DIR, which defaults to ~/projects/<owner>/<repo>. The script refuses a clone
 # whose origin is not that repository, so it can never rewrite the wrong one.
 #
-# Lists every commit without Signed-off-by (author and subject), asks for an explicit "yes",
-# then adds the sign-off to those commits' messages and force-pushes with lease. Only messages
-# change: every commit keeps its tree, its author and its place, merges included, so the branch
+# Lists every commit without Signed-off-by (author and subject), adds the sign-off to those
+# commits' messages and force-pushes with lease. It does not ask first. Only messages change: every commit keeps its tree, its author and its place, merges included, so the branch
 # holds exactly what was reviewed and nothing can conflict. A rewritten commit, and every commit
 # after it, is re-signed with the local key. The working tree of the clone is untouched.
 set -euo pipefail
@@ -46,8 +46,6 @@ if [[ ${#missing[@]} -eq 0 ]]; then log "every commit on PR #$pr is signed off";
 log "commits on PR #$pr without a sign-off:"
 for c in "${missing[@]}"; do git -C "$CLONE_DIR" log -1 --format='  %h  %an  %s' "$c"; done
 echo "Signing off certifies the DCO for these commits under your name (https://developercertificate.org/)."
-read -r -p "Have you reviewed them and do you certify them? Type yes: " answer
-[[ "$answer" == "yes" ]] || die "not certified; nothing changed"
 
 # Oldest first, parents before children. A commit is rewritten when it lacks a sign-off or one of
 # its parents was rewritten; parents outside the branch (the base, a merged-in base) stay as they are.

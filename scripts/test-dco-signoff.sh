@@ -59,10 +59,9 @@ make_repo() {
 make_repo arch "git@github.com:LinuxHello/linux-hello-architecture.git"
 make_repo lh "https://github.com/LinuxHello/linux-hello.git"
 
-run() { # stdin answer, then the script's arguments; the environment is the caller's
-  local answer=$1; shift
+run() { # the script's arguments; stdin is empty, so a prompt would fail; the environment is the caller's
   status=0; : >"$work/calls"
-  out="$(printf '%s\n' "$answer" | PATH="$work/bin:$PATH" bash "$here/dco-signoff.sh" "$@" 2>&1)" || status=$?
+  out="$(PATH="$work/bin:$PATH" bash "$here/dco-signoff.sh" "$@" </dev/null 2>&1)" || status=$?
 }
 head_msg() { git -C "$1" log -1 --format=%B "origin/feature"; }
 
@@ -70,36 +69,36 @@ head_msg() { git -C "$1" log -1 --format=%B "origin/feature"; }
 mkdir -p "$work/home/projects/LinuxHello"
 ln -s "$work/clone-arch" "$work/home/projects/LinuxHello/linux-hello-architecture"
 ln -s "$work/clone-lh" "$work/home/projects/LinuxHello/linux-hello"
-run yes 7 linux-hello-architecture
+run 7 linux-hello-architecture
 if [[ $status == 0 ]] && grep -q 'gh pr view 7 --repo LinuxHello/linux-hello-architecture' "$work/calls" \
    && git -C "$work/arch.git" log -1 --format=%B feature | grep -q '^Signed-off-by: Dev <dev@example.com>$' \
    && [[ "$(git -C "$work/arch.git" cat-file -p feature | grep -c '^gpgsig')" == 1 ]]
 then ok "signs off a PR in another repository, queried by that repository's name and re-signed"; else nok "signs off a PR in another repository" "status $status: $out"; fi
 
 # 2. The same through owner/repo, and a repo whose commits are already signed off is left alone.
-run yes 7 LinuxHello/linux-hello-architecture
+run 7 LinuxHello/linux-hello-architecture
 if [[ $status == 0 ]] && grep -q 'every commit on PR #7 is signed off' <<<"$out" && grep -q -- '--repo LinuxHello/linux-hello-architecture' "$work/calls"
 then ok "accepts owner/repo, and exits quietly when everything is signed off"; else nok "owner/repo form" "status $status: $out"; fi
 
-# 3. The default repository is unchanged: linux-hello, its own clone, no prompt answer needed to decline.
-run no 3
-if [[ $status != 0 ]] && grep -q 'gh pr view 3 --repo LinuxHello/linux-hello' "$work/calls" && grep -q 'not certified; nothing changed' <<<"$out" \
-   && ! git -C "$work/lh.git" log -1 --format=%B feature | grep -q '^Signed-off-by:'
-then ok "default repository is still linux-hello; declining changes nothing"; else nok "default repository" "status $status: $out"; fi
+# 3. The default repository is unchanged: linux-hello, its own clone. No confirmation prompt: running it certifies.
+run 3
+if [[ $status == 0 ]] && grep -q 'gh pr view 3 --repo LinuxHello/linux-hello' "$work/calls" && ! grep -qi 'type yes' <<<"$out" \
+   && git -C "$work/lh.git" log -1 --format=%B feature | grep -q '^Signed-off-by: Dev <dev@example.com>$'
+then ok "default repository is still linux-hello; signs off without asking"; else nok "default repository" "status $status: $out"; fi
 
 # 4. A clone of another repository is refused, whatever CLONE_DIR says.
-CLONE_DIR="$work/clone-lh" run yes 7 linux-hello-architecture
+CLONE_DIR="$work/clone-lh" run 7 linux-hello-architecture
 if [[ $status != 0 ]] && grep -q 'is a clone of LinuxHello/linux-hello, not of LinuxHello/linux-hello-architecture' <<<"$out" \
    && ! grep -q 'pr view' "$work/calls"
 then ok "refuses a clone of a different repository before asking GitHub anything"; else nok "wrong clone refused" "status $status: $out"; fi
 
 # 5. A directory that is not a clone is refused.
 mkdir -p "$work/empty"
-CLONE_DIR="$work/empty" run yes 7 linux-hello-architecture
+CLONE_DIR="$work/empty" run 7 linux-hello-architecture
 if [[ $status != 0 ]] && grep -q 'is not a clone with an origin remote' <<<"$out"; then ok "refuses a directory that is not a clone"; else nok "non-clone refused" "status $status: $out"; fi
 
 # 6. Bad usage.
-run yes abc
+run abc
 if [[ $status != 0 ]] && grep -q 'usage:' <<<"$out"; then ok "a non-numeric PR is a usage error"; else nok "usage error" "status $status: $out"; fi
 
 # 7. A PR that merged its base in to resolve a conflict: the merge has no sign-off. Signing off must not
@@ -121,7 +120,7 @@ git clone -q "$work/mrg.git" "$work/clone-mrg" 2>/dev/null
 )
 work_before=$(git -C "$work/mrg.git" rev-parse feature~1)
 tree_before=$(git -C "$work/mrg.git" rev-parse 'feature^{tree}')
-CLONE_DIR="$work/clone-mrg" run yes 9 linux-hello-architecture
+CLONE_DIR="$work/clone-mrg" run 9 linux-hello-architecture
 if [[ $status == 0 ]] \
    && [[ "$(git -C "$work/mrg.git" rev-list --parents -n 1 feature | wc -w)" == 3 ]] \
    && [[ "$(git -C "$work/mrg.git" rev-parse feature^1)" == "$work_before" ]] \
