@@ -43,24 +43,24 @@ list_fx() { # <repo> <json list>
 }
 run() { : >"$work/writes"; status=0; out="$(PATH="$work/bin:$PATH" bash "$here/merge-rules.sh" "$@" 2>&1)" || status=$?; }
 
-signed='[{"type":"deletion"},{"type":"required_signatures"},{"type":"pull_request","parameters":{"allowed_merge_methods":["merge","squash","rebase"]}}]'
-clean='[{"type":"deletion"},{"type":"pull_request","parameters":{"allowed_merge_methods":["squash"]}}]'
+unsigned='[{"type":"deletion"},{"type":"pull_request","parameters":{"allowed_merge_methods":["merge","squash","rebase"]}}]'
+clean='[{"type":"deletion"},{"type":"required_signatures"},{"type":"pull_request","parameters":{"allowed_merge_methods":["squash"]}}]'
 
-# 1. A repository with the signed-commits rule and three merge methods: both are changed.
+# 1. A repository without the signed-commits rule and with three merge methods: both are changed.
 repo_fx lh true true true
-ruleset_fx lh 7 '~DEFAULT_BRANCH' "$signed"
+ruleset_fx lh 7 '~DEFAULT_BRANCH' "$unsigned"
 ruleset_fx lh 8 'refs/tags/v*' '[{"type":"required_signatures"}]'
 list_fx lh '[{"id":7,"target":"branch","enforcement":"active"},{"id":8,"target":"tag","enforcement":"active"}]'
 run lh
 put=$(grep '^PUT repos/LinuxHello/lh/rulesets/7 ' "$work/writes" | cut -d' ' -f3- || true)
 if [[ $status == 0 ]] && grep -q '^PATCH repos/LinuxHello/lh {"allow_squash_merge":true,"allow_merge_commit":false,"allow_rebase_merge":false}$' "$work/writes" \
-   && [[ "$(jq '[.rules[].type] | index("required_signatures")' <<<"$put")" == null ]] \
+   && [[ "$(jq '[.rules[] | select(.type=="required_signatures")] | length' <<<"$put")" == 1 ]] \
    && [[ "$(jq -c '.rules[] | select(.type=="pull_request") | .parameters.allowed_merge_methods' <<<"$put")" == '["squash"]' ]] \
-   && [[ "$(jq -c '[.rules[].type]' <<<"$put")" == '["deletion","pull_request"]' ]] \
+   && [[ "$(jq -c '[.rules[].type]' <<<"$put")" == '["deletion","pull_request","required_signatures"]' ]] \
    && ! grep -q 'rulesets/8' "$work/writes"
-then ok "drops required signatures, sets squash only, keeps the other rules and leaves the tag ruleset alone"; else nok "changes a repository" "status $status: $out"$'\n'"$(cat "$work/writes")"; fi
+then ok "requires signed commits, sets squash only, keeps the other rules and leaves the tag ruleset alone"; else nok "changes a repository" "status $status: $out"$'\n'"$(cat "$work/writes")"; fi
 
-# 2. Already right: nothing is written.
+# 2. Already right, the signed-commits rule in any position: nothing is written.
 repo_fx ok true false false
 ruleset_fx ok 9 '~DEFAULT_BRANCH' "$clean"
 list_fx ok '[{"id":9,"target":"branch","enforcement":"active"}]'
@@ -70,12 +70,12 @@ then ok "is idempotent: a repository already set is not written"; else nok "idem
 
 # 3. Dry run: says what it would do, writes nothing.
 run --dry-run lh
-if [[ $status == 0 ]] && [[ ! -s "$work/writes" ]] && grep -q 'would .*drops required signatures' <<<"$out"
+if [[ $status == 0 ]] && [[ ! -s "$work/writes" ]] && grep -q 'would .*requires signed commits' <<<"$out"
 then ok "dry run writes nothing"; else nok "dry run" "status $status: $out"; fi
 
 # 4. No active ruleset covers main: fail closed.
 repo_fx none true false false
-ruleset_fx none 10 'refs/heads/release' "$signed"
+ruleset_fx none 10 'refs/heads/release' "$unsigned"
 list_fx none '[{"id":10,"target":"branch","enforcement":"active"}]'
 run none
 if [[ $status != 0 ]] && grep -q 'no active ruleset covers main' <<<"$out"

@@ -93,7 +93,7 @@ help:
 	@echo "  make history-clean REPO=<repo> [PUSH=1]   rewrite a repository's history so no commit names this machine; dry run without PUSH=1 (scripts/history-clean.sh)"
 	@echo
 	@echo "Once: organisation and repository setup (done; idempotent if re-run)"
-	@echo "  make merge-rules [DRY_RUN=1]   main in the three repositories: squash only, no signed-commits rule (ADR-0031, linux-hello#539)"
+	@echo "  make merge-rules [DRY_RUN=1]   main in the three repositories: squash only, signed commits required (ADR-0031 decision 8)"
 	@echo "  make preflight | org | repo | seed | protect | labels | security | sonar | verify | all"
 	@echo "  (all also runs implementer-env)"
 
