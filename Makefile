@@ -16,7 +16,7 @@ export ARCH_REPO_DIR ?= $(HOME)/projects/$(ORG)/architecture
 BACKLOG := $(CLONE_DIR)/scripts/backlog/backlog.sh
 
 .DEFAULT_GOAL := help
-.PHONY: help next backlog backlog-check triage board map labels signoff \
+.PHONY: help next backlog backlog-check triage board map labels signoff merge merge-ready merge-class decisions \
         claude-gpu claude-cpu tpm-dev-deps adr-tools adr vm-deps vm-image vm-up vm-ssh vm-sync vm-down vm-reset vm-status \
         vm-test-agent vm-test-agent-all vm-test-pin vm-test-pam-sudo vm-test-pam-contexts vm-test-unlock-window vm-test-fingerprint vm-test-face vm-test-provider vm-test-pam vm-test-greetd vm-desktop vm-test-greeter vm-test-lock-screen-shell vm-root vm-move vm-test-rpbind vm-test-uhid vm-test-uhid-session vm-test-prompt-launch vm-test-prompt-identity vm-test-uvup vm-test-realsites tpm-cost image-check image-mirror implement implement-next draft-brief draft-next-brief draft-adr memory-venv memory-index memory-query memory-stats memory-expire models models-unload implementer-env reset test history-clean \
         all preflight org repo seed protect security sonar verify
@@ -29,7 +29,11 @@ help:
 	@echo "  make triage [APPLY=1]     apply issues/triage.tsv: labels and blocked-by links (dry run without APPLY=1)"
 	@echo "  make board                mirror the issues onto the Roadmap project board"
 	@echo "  make map                  write docs/dependency-map.md: which open issues wait for which (Mermaid)"
-	@echo "  make signoff PR=<n> [REPO=<repo>]   certify a reviewed PR's commits with your DCO sign-off (default: $(REPO))"
+	@echo "  make decisions            open decisions waiting for you: one slide each, reply with one letter (ADR-0031)"
+	@echo "  make merge PR=<n> [REPO=<repo>]   certify and squash-merge one PR with your Signed-off-by (ADR-0031)"
+	@echo "  make merge-ready [REPO=<repo>]    certify and merge every green class A (routine) PR with one confirmation"
+	@echo "  make merge-class PR=<n> [REPO=<repo>]   which class a PR is: A routine, B code to a brief, C review it"
+	@echo "  make signoff PR=<n> [REPO=<repo>]   older PRs: certify their commits with your DCO sign-off (default: $(REPO))"
 	@echo
 	@echo "Implementer on this workstation (attended)"
 	@echo "  make claude-gpu           Claude Code on the GPU Ollama (LH_MODEL_GPU), never the billed account"
@@ -104,6 +108,14 @@ map: ; @bash scripts/map.sh
 signoff:
 	@test -n "$(PR)" || { echo "usage: make signoff PR=<number>"; exit 1; }
 	@bash scripts/dco-signoff.sh $(PR)
+merge:
+	@test -n "$(PR)" || { echo "usage: make merge PR=<number> [REPO=<repo>]"; exit 1; }
+	@bash scripts/merge.sh $(PR) $(REPO)
+merge-ready: ; @bash scripts/merge.sh --ready $(REPO)
+merge-class:
+	@test -n "$(PR)" || { echo "usage: make merge-class PR=<number> [REPO=<repo>]"; exit 1; }
+	@bash scripts/merge-class.sh --pr $(PR) $(REPO)
+decisions: ; @gh issue list --repo $(ORG)/linux-hello --label decision --state open --json number,title,url --jq '.[] | "  #\(.number)  \(.title)\n        \(.url)"'
 
 # --- Implementer ----------------------------------------------------------------------------
 claude-gpu: ; @bash local/claude-local-gpu.sh
@@ -246,6 +258,7 @@ test:
 	bash scripts/test-next.sh
 	bash scripts/test-implementer-env.sh
 	bash scripts/test-dco-signoff.sh
+	bash scripts/test-merge-class.sh
 	bash scripts/test-vm.sh
 	bash scripts/test-vm-move.sh
 	@if command -v shellcheck >/dev/null; then shellcheck -S warning -x -P SCRIPTDIR scripts/*.sh local/*.sh && echo "shellcheck clean"; \
