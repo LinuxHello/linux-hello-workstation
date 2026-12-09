@@ -12,7 +12,10 @@ Every task is a `make` target; `make help` lists them. This page says **when** t
 | Set labels and blocked-by links from `issues/triage.tsv` | `make triage`, then `make triage APPLY=1` | Labels and links on GitHub |
 | Refresh the Roadmap board | `make board` | The board only |
 | See which open issues wait for which | `make map` | `docs/dependency-map.md` (a Mermaid diagram that GitHub draws) |
-| Certify a pull request I reviewed | `make signoff PR=<n>` (another repository: `make signoff PR=<n> REPO=linux-hello-architecture`), then merge on GitHub | Rewrites the PR branch with your sign-off; refuses a clone that is not that repository's |
+| Answer a decision | `make decisions`, open the issue, reply with one letter | One slide per decision, recommendation first (ADR-0031). The Lead acts on two-way doors at once; a reply with another letter reverses it |
+| Merge routine pull requests | `make merge-ready` (another repository: `REPO=linux-hello-architecture`) | Lists every green class A pull request (lockfiles, docs), then certifies and merges them all with one `yes` |
+| Certify and merge a pull request I reviewed | `make merge PR=<n>` (another repository: `make merge PR=<n> REPO=linux-hello-architecture`) | Squash-merges with your `Signed-off-by:` at the end of the commit message; refuses a draft, a fork, or anything not CLEAN. Class B: read the acceptance table; class C: review the change |
+| Certify a pull request opened before ADR-0031 | `make signoff PR=<n>`, then merge on GitHub | Rewrites the PR branch with your sign-off |
 | Code with Claude locally, unbilled | `make claude-gpu` (fast) or `make claude-cpu` (128k window, slow) | No |
 | Run the implementer on one issue | `make implement ISSUE=<n>` (`HARNESS=claude` for Claude Code) | Branch, draft PR, labels |
 | Draft the next brief, have Claude check it, and publish it if it is clean | `make draft-next-brief` (`ISSUE=<n>`, `DRY=1`) | A comment on the issue and its status label, only when the check finds nothing wrong |
@@ -30,7 +33,7 @@ Every task is a `make` target; `make help` lists them. This page says **when** t
 ```mermaid
 flowchart LR
   A[make next] --> B{Lane}
-  B -->|review| C[Read the PR: behaviour, tests, results] --> D[make signoff PR=n] --> E[Merge on GitHub]
+  B -->|review| C[Read the PR as its class requires] --> D[make merge PR=n]
   B -->|brief / spike| F[Lead session works it]
   B -->|implement| G[make implement ISSUE=n, or let the timer take it]
   B -->|untriaged| H[Edit issues/triage.tsv] --> I[make triage APPLY=1]
@@ -38,7 +41,7 @@ flowchart LR
   I --> J
 ```
 
-1. `make next`. The *review* lane is yours: read the pull request, `make signoff PR=<n>`, merge.
+1. `make next`. The *review* lane is yours: read the pull request as its class requires, then `make merge PR=<n>`; routine ones together with `make merge-ready`.
 2. The *brief* and *spike* lanes are the lead's (a Claude session). The *implement* lane is the implementer's: the timer, or `make implement ISSUE=<n>`.
 3. After merging or triaging, `make board` so the board matches.
 
