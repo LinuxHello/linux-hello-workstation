@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Set main's merge rules to what certification at merge needs (ADR-0031, decision on linux-hello#539).
+# Set main's merge rules: squash only, and every commit signed (ADR-0031; linux-hello#539, reversed
+# by the maintainer on 2026-12-09: the Lead signs its commits with the maintainer's key).
 # Run by the maintainer with his own gh login; idempotent; prints each change.
 #
 #   merge-rules.sh [--dry-run] [<repo> ...]
@@ -7,11 +8,11 @@
 # Repositories default to linux-hello, linux-hello-architecture and linux-hello-workstation in $ORG.
 # For each one:
 #   1. The repository allows squash merges only.
-#   2. Every active branch ruleset that covers main drops "require signed commits" and allows
-#      squash only in its pull request rule.
-# GitHub signs every squash commit it makes, so main still holds only signed commits; the dco
-# check on main still refuses one without the maintainer's Signed-off-by. Rulesets on tags (release
-# tags) are not touched. To undo, add {"type": "required_signatures"} back to the ruleset.
+#   2. Every active branch ruleset that covers main requires signed commits, which GitHub checks on
+#      the pull request's commits too, and allows squash only in its pull request rule.
+# The dco check on main refuses a commit without the maintainer's Signed-off-by; that is separate
+# from the signature. Rulesets on tags (release tags) are not touched. Undo: remove
+# {"type": "required_signatures"} from the ruleset.
 set -euo pipefail
 source "$(dirname "$0")/../common.sh"
 
@@ -52,13 +53,15 @@ for r in "${repos[@]}"; do
     jq -e '.conditions.ref_name.include | any(. == "~DEFAULT_BRANCH" or . == "refs/heads/main" or . == "~ALL")' <<<"$rs" >/dev/null || continue
     found=true
     wanted=$(jq '{name, target, enforcement, conditions, bypass_actors,
-                  rules: [.rules[] | select(.type != "required_signatures")
-                          | if .type == "pull_request" then .parameters.allowed_merge_methods = ["squash"] else . end]}' <<<"$rs")
+                  rules: ([.rules[] | select(.type != "required_signatures")
+                          | if .type == "pull_request" then .parameters.allowed_merge_methods = ["squash"] else . end]
+                         + [{type: "required_signatures"}])}' <<<"$rs")
     current=$(jq '{name, target, enforcement, conditions, bypass_actors, rules}' <<<"$rs")
-    if [[ "$(jq -S . <<<"$wanted")" == "$(jq -S . <<<"$current")" ]]; then
-      log "$slug: ruleset '$(jq -r .name <<<"$rs")' already has no signed-commits rule and squash only"
+    # Rule order does not matter to GitHub, so compare the rules sorted.
+    if [[ "$(jq -S '.rules |= sort_by(.type)' <<<"$wanted")" == "$(jq -S '.rules |= sort_by(.type)' <<<"$current")" ]]; then
+      log "$slug: ruleset '$(jq -r .name <<<"$rs")' already requires signed commits and squash only"
     else
-      change "$slug: ruleset '$(jq -r .name <<<"$rs")' drops required signatures, squash only" PUT "repos/$slug/rulesets/$id" <<<"$wanted"
+      change "$slug: ruleset '$(jq -r .name <<<"$rs")' requires signed commits, squash only" PUT "repos/$slug/rulesets/$id" <<<"$wanted"
     fi
   done
   $found || die "$slug: no active ruleset covers main; nothing to change there"

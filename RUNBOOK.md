@@ -14,7 +14,7 @@ Every task is a `make` target; `make help` lists them. This page says **when** t
 | See which open issues wait for which | `make map` | `docs/dependency-map.md` (a Mermaid diagram that GitHub draws) |
 | Answer a decision | `make decisions`, open the issue, reply with one letter | One slide per decision, recommendation first (ADR-0031). The Lead acts on two-way doors at once; a reply with another letter reverses it |
 | Merge routine pull requests | `make merge-ready` (another repository: `REPO=linux-hello-architecture`) | Lists every green class A pull request (lockfiles, docs), then certifies and merges them all with one `yes` |
-| Set main's merge rules for certification at merge (once) | `make merge-rules` (preview: `DRY_RUN=1`) | All three repositories: squash merges only, no signed-commits rule on main (ADR-0031, linux-hello#539). Idempotent |
+| Set main's merge rules (once) | `make merge-rules` (preview: `DRY_RUN=1`) | All three repositories: squash merges only, signed commits required on main and on pull requests to it (ADR-0031 decision 8). Idempotent |
 | Certify and merge a pull request I reviewed | `make merge PR=<n>` (another repository: `make merge PR=<n> REPO=linux-hello-architecture`) | Squash-merges with your `Signed-off-by:` at the end of the commit message; refuses a draft, a fork, or anything not CLEAN. Class B: read the acceptance table; class C: review the change |
 | Certify a pull request opened before ADR-0031 | `make signoff PR=<n>`, then merge on GitHub | Rewrites the PR branch with your sign-off |
 | Code with Claude locally, unbilled | `make claude-gpu` (fast) or `make claude-cpu` (128k window, slow) | No |
