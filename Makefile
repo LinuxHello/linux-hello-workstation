@@ -16,7 +16,7 @@ export ARCH_REPO_DIR ?= $(HOME)/projects/$(ORG)/architecture
 BACKLOG := $(CLONE_DIR)/scripts/backlog/backlog.sh
 
 .DEFAULT_GOAL := help
-.PHONY: help next backlog backlog-check triage board map labels signoff merge merge-ready merge-class decisions \
+.PHONY: help next backlog backlog-check triage board map labels signoff merge merge-ready merge-class decisions merge-rules \
         claude-gpu claude-cpu tpm-dev-deps adr-tools adr vm-deps vm-image vm-up vm-ssh vm-sync vm-down vm-reset vm-status \
         vm-test-agent vm-test-agent-all vm-test-pin vm-test-pam-sudo vm-test-pam-contexts vm-test-unlock-window vm-test-fingerprint vm-test-face vm-test-provider vm-test-pam vm-test-greetd vm-desktop vm-test-greeter vm-test-lock-screen-shell vm-root vm-move vm-test-rpbind vm-test-uhid vm-test-uhid-session vm-test-prompt-launch vm-test-prompt-identity vm-test-uvup vm-test-realsites tpm-cost image-check image-mirror implement implement-next draft-brief draft-next-brief draft-adr memory-venv memory-index memory-query memory-stats memory-expire models models-unload implementer-env reset test history-clean \
         all preflight org repo seed protect security sonar verify
@@ -93,6 +93,7 @@ help:
 	@echo "  make history-clean REPO=<repo> [PUSH=1]   rewrite a repository's history so no commit names this machine; dry run without PUSH=1 (scripts/history-clean.sh)"
 	@echo
 	@echo "Once: organisation and repository setup (done; idempotent if re-run)"
+	@echo "  make merge-rules [DRY_RUN=1]   main in the three repositories: squash only, no signed-commits rule (ADR-0031, linux-hello#539)"
 	@echo "  make preflight | org | repo | seed | protect | labels | security | sonar | verify | all"
 	@echo "  (all also runs implementer-env)"
 
@@ -259,6 +260,7 @@ test:
 	bash scripts/test-implementer-env.sh
 	bash scripts/test-dco-signoff.sh
 	bash scripts/test-merge-class.sh
+	bash scripts/test-merge-rules.sh
 	bash scripts/test-vm.sh
 	bash scripts/test-vm-move.sh
 	@if command -v shellcheck >/dev/null; then shellcheck -S warning -x -P SCRIPTDIR scripts/*.sh local/*.sh && echo "shellcheck clean"; \
@@ -275,3 +277,4 @@ labels: ; @bash scripts/labels.sh
 security: ; @bash scripts/security.sh
 sonar: ; @bash scripts/sonar.sh
 verify: ; @bash scripts/verify.sh
+merge-rules: ; @bash scripts/merge-rules.sh $(if $(DRY_RUN),--dry-run)
