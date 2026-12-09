@@ -16,7 +16,7 @@ export ARCH_REPO_DIR ?= $(HOME)/projects/$(ORG)/architecture
 BACKLOG := $(CLONE_DIR)/scripts/backlog/backlog.sh
 
 .DEFAULT_GOAL := help
-.PHONY: help next backlog backlog-check triage board map labels signoff merge merge-ready merge-class decisions merge-rules \
+.PHONY: help next backlog backlog-check triage board map labels signoff merge merge-ready merge-class decisions merge-rules lead-merge certify \
         claude-gpu claude-cpu tpm-dev-deps adr-tools adr vm-deps vm-image vm-up vm-ssh vm-sync vm-down vm-reset vm-status \
         vm-test-agent vm-test-agent-all vm-test-pin vm-test-pam-sudo vm-test-pam-contexts vm-test-unlock-window vm-test-fingerprint vm-test-face vm-test-provider vm-test-pam vm-test-greetd vm-desktop vm-test-greeter vm-test-lock-screen-shell vm-root vm-move vm-test-rpbind vm-test-uhid vm-test-uhid-session vm-test-prompt-launch vm-test-prompt-identity vm-test-uvup vm-test-realsites tpm-cost image-check image-mirror implement implement-next draft-brief draft-next-brief draft-adr memory-venv memory-index memory-query memory-stats memory-expire models models-unload implementer-env reset test history-clean \
         all preflight org repo seed protect security sonar verify
@@ -33,6 +33,8 @@ help:
 	@echo "  make merge PR=<n> [REPO=<repo>]   certify and squash-merge one PR with your Signed-off-by (ADR-0031)"
 	@echo "  make merge-ready [REPO=<repo>]    certify and merge every green class A (routine) PR with one confirmation"
 	@echo "  make merge-class PR=<n> [REPO=<repo>]   which class a PR is: A routine, B code to a brief, C review it"
+	@echo "  make certify [REPO=<repo>]        after your review: certify everything the Lead merged since the last time, one signed tag (ADR-0032)"
+	@echo "  make lead-merge PR=<n> [REPO=<repo>]    the Lead's merge: squash, no Signed-off-by, awaits make certify (ADR-0032)"
 	@echo "  make signoff PR=<n> [REPO=<repo>]   older PRs: certify their commits with your DCO sign-off (default: $(REPO))"
 	@echo
 	@echo "Implementer on this workstation (attended)"
@@ -113,6 +115,10 @@ merge:
 	@test -n "$(PR)" || { echo "usage: make merge PR=<number> [REPO=<repo>]"; exit 1; }
 	@bash scripts/merge.sh $(PR) $(REPO)
 merge-ready: ; @bash scripts/merge.sh --ready $(REPO)
+lead-merge:
+	@test -n "$(PR)" || { echo "usage: make lead-merge PR=<number> [REPO=<repo>]"; exit 1; }
+	@bash scripts/lead-merge.sh $(PR) $(REPO)
+certify: ; @bash scripts/certify.sh $(REPO)
 merge-class:
 	@test -n "$(PR)" || { echo "usage: make merge-class PR=<number> [REPO=<repo>]"; exit 1; }
 	@bash scripts/merge-class.sh --pr $(PR) $(REPO)
@@ -261,6 +267,8 @@ test:
 	bash scripts/test-dco-signoff.sh
 	bash scripts/test-merge-class.sh
 	bash scripts/test-merge-rules.sh
+	bash scripts/test-lead-merge.sh
+	bash scripts/test-certify.sh
 	bash scripts/test-vm.sh
 	bash scripts/test-vm-move.sh
 	@if command -v shellcheck >/dev/null; then shellcheck -S warning -x -P SCRIPTDIR scripts/*.sh local/*.sh && echo "shellcheck clean"; \
