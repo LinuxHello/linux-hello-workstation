@@ -18,7 +18,7 @@ BACKLOG := $(CLONE_DIR)/scripts/backlog/backlog.sh
 .DEFAULT_GOAL := help
 .PHONY: help next backlog backlog-check triage board map labels signoff merge merge-ready merge-class decisions merge-rules lead-merge certify \
         claude-gpu claude-cpu tpm-dev-deps adr-tools adr vm-deps vm-image vm-up vm-ssh vm-sync vm-down vm-reset vm-status \
-        vm-test-agent vm-test-agent-all vm-test-pin vm-test-pam-sudo vm-test-pam-contexts vm-test-unlock-window vm-test-fingerprint vm-test-face vm-test-provider vm-test-pam vm-test-greetd vm-desktop vm-test-greeter vm-test-lock-screen-shell vm-root vm-move vm-test-rpbind vm-test-uhid vm-test-uhid-session vm-test-prompt-launch vm-test-prompt-identity vm-test-uvup vm-test-realsites tpm-cost image-check image-mirror implement implement-next draft-brief draft-next-brief draft-adr memory-venv memory-index memory-query memory-stats memory-expire models models-unload implementer-env reset test history-clean \
+        vm-test-agent vm-test-agent-all vm-test-pin vm-test-pam-sudo vm-test-pam-contexts vm-test-unlock-window vm-test-fingerprint vm-test-face vm-test-provider vm-test-pam vm-test-greetd vm-desktop vm-test-greeter vm-test-lock-screen-shell vm-root vm-move vm-test-rpbind vm-test-uhid vm-test-uhid-session vm-test-prompt-launch vm-test-prompt-identity vm-test-prompt-display vm-test-uvup vm-test-realsites tpm-cost image-check image-mirror implement implement-next draft-brief draft-next-brief draft-adr memory-venv memory-index memory-query memory-stats memory-expire models models-unload implementer-env reset test history-clean \
         all preflight org repo seed protect security sonar verify
 
 help:
@@ -81,6 +81,7 @@ help:
 	@echo "  make vm-test-uhid         spike 121: the uhid helper under a profile, and what a compromised one can do"
 	@echo "  make vm-test-uhid-session spike 138: one virtual key per user and session, on a seat with two users"
 	@echo "  make vm-test-prompt-identity spike 177: what tells the Agent the prompt is the real one, and what a same-user impostor can do"
+	@echo "  make vm-test-prompt-display spike 616: a real window in the prompt's system unit reaches the session, and ends with it; desktop VM"
 	@echo "  make vm-test-prompt-launch spike 177 follow-up: a non-root Agent starts the prompt as a system unit, and what a same-user impostor can do"
 	@echo "  make vm-test-uvup         spike 120: resident keys, presence and user verification in the virtual CTAP authenticator, browsers, and a same-user process against the prompt"
 	@echo "  make vm-test-realsites    spike 118: the virtual CTAP authenticator on real sites (webauthn.io, webauthn.me, Yubico demo) in Chrome stable, Snaps and a Flatpak"
@@ -226,6 +227,7 @@ vm-test-rpbind: ; @bash scripts/vm-test-rpbind.sh
 vm-test-uhid: ; @bash scripts/vm-test-uhid.sh
 vm-test-uhid-session: ; @bash scripts/vm-test-uhid-session.sh
 vm-test-prompt-launch: ; @bash scripts/vm-test-prompt-launch.sh
+vm-test-prompt-display: ; @bash scripts/vm-test-prompt-display.sh
 vm-test-prompt-identity: ; @bash scripts/vm-test-prompt-identity.sh
 vm-test-uvup: ; @bash scripts/vm-test-uvup.sh
 vm-test-realsites: ; @bash scripts/vm-test-realsites.sh
