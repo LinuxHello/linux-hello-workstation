@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The checks are strings run by eval, which shellcheck does not read.
-# shellcheck disable=SC2016,SC2034
+# shellcheck disable=SC2016,SC2034,SC2329
 # linux-hello#649 in the desktop VM: the whole path of a passkey. A CTAP2 client of the person asks the
 # virtual security key, the real Agent opens the real prompt window, the PIN is typed into it, and the
 # TPM provider signs with the VM's software TPM. Everything runs as its unit under its AppArmor
@@ -15,6 +15,10 @@
 # $CLONE_DIR). It changes only the VM: it installs python3-fido2 from the Ubuntu archive, installs
 # Linux Hello, sets a PIN for lh, and removes the PIN, the passkeys and the window again. The client is
 # python-fido2, not a browser.
+#
+# The last part is linux-hello#664: a program of the same person sends the window keystrokes and clicks
+# through KWin (scripts/vm-forge-input.py). They arrive, so they may refuse a request or send a PIN the
+# program already knows, and nothing else may come of them.
 set -euo pipefail
 source "$(dirname "$0")/../common.sh"
 source "$(dirname "$0")/vm-config.sh"
@@ -31,13 +35,15 @@ check() { if eval "$2" >/dev/null 2>&1; then echo "PASS $1"; else echo "FAIL $1"
 
 log "building Linux Hello"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
-(cd "$tree" && env -u CARGO_TARGET_DIR cargo build --release -q -p linuxhello-agent -p linuxhello-ctap -p linuxhello-tpm-provider -p linuxhello-ctl)
+(cd "$tree" && env -u CARGO_TARGET_DIR cargo build --release -q -p linuxhello-agent -p linuxhello-ctap -p linuxhello-tpm-provider -p linuxhello-ctl) & daemons=$!
 (cd "$tree/plasma" && env -u CARGO_TARGET_DIR cargo build --release -q -p linuxhello-prompt && env -u CARGO_TARGET_DIR bash linuxhello-plasma/build-plugin.sh >/dev/null)
+wait "$daemons"
 mkdir "$work/bin" "$work/prompt"
 cp "$tree"/target/release/linuxhello-{agent,ctap,tpm-provider,ctl} "$tree/plasma/target/release/linuxhello-prompt" "$work/bin/"
 cp "$tree"/plasma/linuxhello-prompt/qml/*.qml "$work/prompt/"
 cp -r "$tree/plasma/target/release/qml" "$work/qml"
 cp -r "$tree/security" "$work/security"
+cp "$(dirname "$0")/vm-forge-input.py" "$work/forge.py"
 cat > "$work/client.py" <<'PY'
 # One request to the virtual key, as a browser sends it: client.py info | make | get. Prints one line.
 import os, pickle, sys
@@ -122,18 +128,22 @@ U=linuxhello-prompt@1000.service
 since=$(r 'date "+%F %T"')
 keys shift # a screen that went dark for being idle is on again
 
-# Sends a request, waits for the window, types the keys, and leaves the client's line in $answer and
+# Sends a request, waits for the window, takes a screenshot unless its name is -, types the keys, and leaves the client's line in $answer and
 # whether the window ran in $window.
-answer='' window=''
+answer='' window='' send=keys
 ask() { # make|get, screenshot name, keys...
   local what=$1 shot=$2; shift 2
   r "rm -f /tmp/lh649-answer; nohup sh -c 'python3 /tmp/lh649/client.py $what > /tmp/lh649-answer 2>&1; echo end >> /tmp/lh649-answer' >/dev/null 2>&1 &"
-  window=$(r "for _ in \$(seq 30); do systemctl is-active --quiet $U && break; sleep 0.2; done; systemctl is-active $U; sleep 3" || true)
-  bash "$vm" screenshot "$out/$shot.png" >/dev/null
-  keys "$@"
-  answer=$(r 'for _ in $(seq 50); do grep -q "^end$" /tmp/lh649-answer 2>/dev/null && break; sleep 0.2; done; cat /tmp/lh649-answer' | grep -v '^end$' || true)
-  sleep 1
+  window=$(r "for _ in \$(seq 30); do systemctl is-active --quiet $U && break; sleep 0.2; done; systemctl is-active $U; sleep 2" || true)
+  [ "$shot" = - ] || bash "$vm" screenshot "$out/$shot.png" >/dev/null
+  "$send" "$@"
+  answer=$(r 'for _ in $(seq 50); do grep -q "^end$" /tmp/lh649-answer 2>/dev/null && break; sleep 0.2; done; for _ in $(seq 20); do systemctl is-active --quiet '$U' || break; sleep 0.1; done; cat /tmp/lh649-answer' | grep -v '^end$' || true)
   echo "INFO $what: window $window, answer: $answer"
+}
+# The same keys as Linux input codes, sent by a program of the person inside the session, on $route.
+route='' said=''
+forged() {
+  said=$(r "XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus python3 /tmp/lh649/forge.py $route $*")
 }
 gone() { ! r "systemctl is-active --quiet $U"; }
 
@@ -161,12 +171,40 @@ ask get 05-no-window shift
 check "without_polkits_permission_there_is_no_window_and_no_signature" '[ "$window" != active ] && grep -q "^refused" <<<"$answer"'
 r 'sudo mv /tmp/lh649/51-linuxhello-prompt.rules /etc/polkit-1/rules.d/; sudo systemctl restart polkit'
 
+log "keystrokes and clicks sent by another program of the person"
+send=forged
+# KWin offers fake input only to a program that a desktop file names, and the person's own folder counts.
+r 'rm -f ~/.local/share/applications/lh664-forge.desktop; XDG_RUNTIME_DIR=/run/user/1000 kbuildsycoca6 >/dev/null 2>&1; sleep 1'
+route=fake; forged 42; echo "INFO fake input, not declared: $said"
+check "fake_input_is_not_offered_to_an_undeclared_program" '[ "$said" = "not offered" ]'
+r 'mkdir -p ~/.local/share/applications; printf "[Desktop Entry]\nType=Application\nName=Forge\nExec=%s\nNoDisplay=true\nX-KDE-Wayland-Interfaces=org_kde_kwin_fake_input\n" "$(readlink -f /usr/bin/python3)" > ~/.local/share/applications/lh664-forge.desktop; XDG_RUNTIME_DIR=/run/user/1000 kbuildsycoca6 >/dev/null 2>&1; sleep 1'
+for route in fake eis; do
+  # Enter without a PIN does nothing, so Escape follows it to end the request.
+  ask get - 28 28 28 1
+  check "${route}_a_forged_enter_signs_nothing" '[ "$window" = active ] && [ "$said" = sent ] && grep -q "^refused" <<<"$answer"'
+  ask get - 1
+  check "${route}_a_forged_escape_only_refuses" '[ "$window" = active ] && [ "$said" = sent ] && grep -q "^refused" <<<"$answer"'
+  ask get - 10 10 10 10 10 10 28
+  check "${route}_a_forged_wrong_pin_signs_nothing" '[ "$window" = active ] && [ "$said" = sent ] && grep -q "^refused" <<<"$answer"'
+  # The exposure ADR-0020 accepts, and the proof that forged keys do arrive in the checks above.
+  ask get - 3 5 7 9 2 11 28
+  check "${route}_forged_keys_arrive_so_a_known_pin_signs" '[ "$window" = active ] && [ "$answer" = "signed uv" ]'
+done
+route=fake
+# The window is in the middle of the screen. The grid leaves out the title bar, so only a click on
+# Refuse can end the request, and the refusal proves that the clicks arrive.
+area=$(python3 -c 'import struct,sys; w, h = struct.unpack(">II", open(sys.argv[1], "rb").read(24)[16:]); print(w//2-215, h//2-115, w//2+215, h//2+115, sep=":")' "$out/02-sign-in.png")
+ask get 06-clicks "clicks:$area"
+check "forged_clicks_all_over_the_window_arrive_and_only_refuse" '[ "$window" = active ] && [ "$said" = sent ] && grep -q "^refused" <<<"$answer"'
+send=keys
+
 denied=$(r "sudo journalctl --since '$since' -o cat --no-pager | grep 'apparmor=\"DENIED\"' | grep linuxhello" || true)
 [ -z "$denied" ] || sed -E 's/.*(apparmor="DENIED")/INFO \1/; s/ pid=.* label=/ label=/' <<<"$denied" | sort | uniq -c | head
 check "no_profile_denies_anything" '[ -z "$denied" ]'
 r "sudo journalctl --since '$since' -o cat --no-pager -u linuxhello-agent -u linuxhello-ctap -u $U | tail -15" | sed 's/^/INFO log: /'
 
 log "put the VM back"
+r 'rm -f ~/.local/share/applications/lh664-forge.desktop; XDG_RUNTIME_DIR=/run/user/1000 kbuildsycoca6 >/dev/null 2>&1' || true
 r 'sudo bash -s' <<'REMOTE' || true
 systemctl stop 'linuxhello-prompt@*' linuxhello-ctap linuxhello-agent linuxhello-tpm-provider
 apparmor_parser -R /etc/apparmor.d/linuxhello-prompt; apparmor_parser -R /etc/apparmor.d/linuxhello-ctap
