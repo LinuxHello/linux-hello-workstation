@@ -8,13 +8,15 @@
 #
 #   scripts/vm-test-prompt-display.sh [DIR]   screenshots go to DIR (default ./prompt-shots)
 #
-# Needs the desktop VM (scripts/vm-desktop.sh). It changes only the VM: a unit template, two files
+# Needs the desktop VM (scripts/vm-desktop.sh). The unit linux-hello ships is read from $CLONE_DIR
+# (a main checkout) or $LH_PROMPT_UNIT. It changes only the VM: a unit template, two files
 # under /usr/local/libexec/linuxhello and, while it runs, greetd's configuration. It ends the
 # desktop session of the user lh.
 set -euo pipefail
 source "$(dirname "$0")/../common.sh"
 vm="$(dirname "$0")/vm.sh"
 out="${1:-prompt-shots}"
+unit_file="${LH_PROMPT_UNIT:-${CLONE_DIR:-$(dirname "$0")/../../linux-hello}/security/systemd/linuxhello-prompt@.service}"
 mkdir -p "$out"
 bash "$vm" status | grep -q '^running' || die "the VM is not running: scripts/vm.sh up"
 
@@ -102,6 +104,33 @@ unit "" "PrivateNetwork=yes\nEnvironment=WAYLAND_DISPLAY=wayland-9"
 l=$(run); echo "INFO $(tr '\n' ' ' <<<"$l" | head -c 400)"
 check "with_a_wrong_display_name_no_window_is_drawn" '! grep -q "shown platform" <<<"$l"'
 stop
+
+# The unit that linux-hello ships, with only the program swapped for the stand-in (its profile does
+# not exist yet, so the profile check and AppArmorProfile= are taken out). $1 is the drop-in's
+# extra [Service] lines.
+shipped() {
+  bash "$vm" ssh "sudo tee /etc/systemd/system/linuxhello-prompt@.service >/dev/null" <"$unit_file"
+  r "sudo install -d /etc/systemd/system/linuxhello-prompt@.service.d && printf '[Service]\nExecStartPre=\nAppArmorProfile=\nExecStart=\nExecStart=/usr/bin/python3 /usr/local/libexec/linuxhello/lh-prompt-window.py\n$1\n' | sudo tee /etc/systemd/system/linuxhello-prompt@.service.d/spike.conf >/dev/null && sudo systemctl daemon-reload"
+}
+if [[ -f "$unit_file" ]]; then
+  log "the shipped unit, with its hardening"
+  stop
+  shipped ""
+  l=$(run); echo "INFO as shipped: $(tr '\n' ' ' <<<"$l" | head -c 500)"
+  check "the_shipped_unit_without_a_runtime_directory_variable_draws_no_window" '! grep -q "shown platform" <<<"$l"'
+  stop
+  shipped 'Environment=XDG_RUNTIME_DIR=/run/user/%%i'
+  l=$(run); echo "INFO with XDG_RUNTIME_DIR: $(tr '\n' ' ' <<<"$l" | head -c 500)"
+  stop
+  shipped 'Environment=XDG_RUNTIME_DIR=/run/user/%%i\nEnvironment=QT_QPA_PLATFORM=wayland'
+  l=$(run); echo "INFO with XDG_RUNTIME_DIR and QT_QPA_PLATFORM: $(tr '\n' ' ' <<<"$l" | head -c 500)"
+  bash "$vm" screenshot "$out/02-shipped-unit.png" >/dev/null
+  check "the_shipped_unit_with_those_two_variables_draws_a_window" 'grep -q "shown platform=wayland" <<<"$l"'
+  stop
+  r "sudo rm -rf /etc/systemd/system/linuxhello-prompt@.service.d"
+else
+  log "no linuxhello-prompt@.service at $unit_file: the shipped unit is not tested (set LH_PROMPT_UNIT)"
+fi
 
 log "ending with the session: BindsTo and Requisite on the user's runtime directory"
 dep='BindsTo=user-runtime-dir@%%i.service\nAfter=user-runtime-dir@%%i.service'
