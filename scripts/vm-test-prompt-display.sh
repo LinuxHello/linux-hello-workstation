@@ -14,6 +14,8 @@
 # desktop session of the user lh.
 set -euo pipefail
 source "$(dirname "$0")/../common.sh"
+source "$(dirname "$0")/vm-config.sh"
+: "${LH_VM_DIR:=$LH_VM_ROOT/${LH_VM_NAME:-linux-hello-vm}}"
 vm="$(dirname "$0")/vm.sh"
 out="${1:-prompt-shots}"
 unit_file="${LH_PROMPT_UNIT:-${CLONE_DIR:-$(dirname "$0")/../../linux-hello}/security/systemd/linuxhello-prompt@.service}"
@@ -46,7 +48,7 @@ shown = []
 def frame():
     if not shown:
         shown.append(1)
-        print(f"shown platform={app.platformName()} display={os.environ.get('WAYLAND_DISPLAY', '(unset)')}", flush=True)
+        print(f"shown platform={app.platformName()} display={os.environ.get('WAYLAND_DISPLAY', '(unset)')} screen={app.primaryScreen().name() or '(none)'}", flush=True)
 engine.rootObjects()[0].frameSwapped.connect(frame)
 QTimer.singleShot(int(os.environ.get("LH_SECONDS", "20")) * 1000, app.quit)
 app.exec()
@@ -59,16 +61,17 @@ sudo tee -a /etc/greetd/config.toml >/dev/null <<TOML
 command = "env XDG_SESSION_TYPE=wayland XDG_SESSION_DESKTOP=KDE XDG_CURRENT_DESKTOP=KDE $ex"
 user = "lh"
 TOML
-# greetd runs initial_session once per start, and a start right after an old session sometimes
-# ends at once, so try again until KWin runs.
+REMOTE
+# KWin must start in a user manager that has no earlier session of lh: one left over names a session
+# that is gone, and KWin then starts without any output. So end every session of lh first, from a
+# system unit (this ssh login is one of them). greetd runs initial_session once per start.
 for try in 1 2 3; do
-  sudo rm -f /run/greetd.run
-  sudo systemctl restart greetd; sleep 30
-  pgrep -u lh -x kwin_wayland >/dev/null && break
+  bash "$vm" ssh 'sudo systemctl reset-failed lh-spike-616-login.service 2>/dev/null; sudo systemd-run --quiet --collect --unit=lh-spike-616-login sh -c "systemctl stop greetd; loginctl terminate-user lh; sleep 20; rm -f /run/greetd.run; systemctl restart greetd"' || true
+  sleep 60
+  bash "$vm" ssh 'pgrep -u lh -x kwin_wayland' >/dev/null && break
   echo "no Plasma session after greetd start $try"
 done
-pgrep -u lh -x kwin_wayland >/dev/null
-REMOTE
+bash "$vm" ssh 'pgrep -u lh -x kwin_wayland' >/dev/null || die "no Plasma session"
 
 # Writes the unit template with the given [Unit] and [Service] extra lines (\n separated).
 unit() {
@@ -80,8 +83,17 @@ fail=0
 check() { if eval "$2" >/dev/null 2>&1; then echo "PASS $1"; else echo "FAIL $1"; fail=$((fail + 1)); fi; }
 # Starts the unit, waits, and returns what this run of it logged.
 run() {
+  wake
   local since; since=$(r 'date "+%F %T"'); r "sudo systemctl reset-failed $U 2>/dev/null; sudo systemctl start $U"; sleep 8
   r "sudo journalctl -u $U --since '$since' --no-pager -o cat"
+}
+# Presses Shift on the VM's keyboard, so a screen that went dark for being idle is on again.
+wake() {
+  python3 - "$LH_VM_DIR/monitor.sock" <<'PY'
+import socket, sys, time
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); time.sleep(0.2); s.recv(4096)
+s.sendall(b"sendkey shift\n"); time.sleep(1)
+PY
 }
 stop() { r "sudo systemctl stop $U"; sleep 1; }
 active() { r "systemctl is-active $1" 2>/dev/null || true; }
@@ -95,7 +107,7 @@ log "PrivateNetwork=yes, WAYLAND_DISPLAY not set"
 unit "" "PrivateNetwork=yes"
 l=$(run); echo "INFO $l"
 bash "$vm" screenshot "$out/01-private-network.png" >/dev/null
-check "a_qt_window_in_the_system_unit_with_a_private_network_draws_in_the_session" 'grep -q "shown platform=wayland" <<<"$l"'
+check "a_qt_window_in_the_system_unit_with_a_private_network_draws_in_the_session" 'grep -q "shown platform=wayland .*screen=[^(]" <<<"$l"'
 check "the_unit_has_its_own_network_namespace" '[ "$(r "sudo readlink /proc/\$(systemctl show -p MainPID --value $U)/ns/net")" != "$(r "sudo readlink /proc/1/ns/net")" ]'
 stop
 
@@ -125,7 +137,7 @@ if [[ -f "$unit_file" ]]; then
   shipped 'Environment=XDG_RUNTIME_DIR=/run/user/%%i\nEnvironment=QT_QPA_PLATFORM=wayland'
   l=$(run); echo "INFO with XDG_RUNTIME_DIR and QT_QPA_PLATFORM: $(tr '\n' ' ' <<<"$l" | head -c 500)"
   bash "$vm" screenshot "$out/02-shipped-unit.png" >/dev/null
-  check "the_shipped_unit_with_those_two_variables_draws_a_window" 'grep -q "shown platform=wayland" <<<"$l"'
+  check "the_shipped_unit_with_those_two_variables_draws_a_window" 'grep -q "shown platform=wayland .*screen=[^(]" <<<"$l"'
   stop
   r "sudo rm -rf /etc/systemd/system/linuxhello-prompt@.service.d"
 else
