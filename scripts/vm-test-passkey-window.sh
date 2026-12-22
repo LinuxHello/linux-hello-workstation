@@ -1,0 +1,217 @@
+#!/usr/bin/env bash
+# The checks are strings run by eval, which shellcheck does not read.
+# shellcheck disable=SC2016,SC2034,SC2329
+# linux-hello#649 in the desktop VM: the whole path of a passkey. A CTAP2 client of the person asks the
+# virtual security key, the real Agent opens the real prompt window, the PIN is typed into it, and the
+# TPM provider signs with the VM's software TPM. Everything runs as its unit under its AppArmor
+# profile in enforce mode. Prints PASS or FAIL per check.
+#
+#   export LH_VM_NAME=linux-hello-vm-2604-desktop LH_VM_RELEASE=26.04 LH_VM_SSH_PORT=2224
+#   scripts/vm.sh up && scripts/vm-test-passkey-window.sh [DIR]   screenshots go to DIR
+#
+# Run it directly: `make` points at the VM without a desktop. It needs the desktop VM of this
+# machine's release (scripts/vm-desktop.sh), because the programs are built here against this machine's
+# libraries, and what plasma/ needs to build. $LH_TREE is the linux-hello tree to test (default:
+# $CLONE_DIR). It changes only the VM: it installs python3-fido2 from the Ubuntu archive, installs
+# Linux Hello, sets a PIN for lh, and removes the PIN, the passkeys and the window again. The client is
+# python-fido2, not a browser.
+#
+# The last part is linux-hello#664: a program of the same person sends the window keystrokes and clicks
+# through KWin (scripts/vm-forge-input.py). They arrive, so they may refuse a request or send a PIN the
+# program already knows, and nothing else may come of them.
+set -euo pipefail
+source "$(dirname "$0")/../common.sh"
+source "$(dirname "$0")/vm-config.sh"
+: "${LH_VM_DIR:=$LH_VM_ROOT/${LH_VM_NAME:-linux-hello-vm}}"
+vm="$(dirname "$0")/vm.sh"
+out="${1:-passkey-shots}"
+tree="${LH_TREE:-${CLONE_DIR:-$(dirname "$0")/../../linux-hello}}"
+mkdir -p "$out"
+bash "$vm" status | grep -q '^running' || die "the VM is not running: scripts/vm.sh up"
+[[ -f "$tree/security/apparmor/linuxhello-prompt" ]] || die "$tree has no prompt profile: set LH_TREE"
+r() { bash "$vm" ssh "$@"; }
+fail=0
+check() { if eval "$2" >/dev/null 2>&1; then echo "PASS $1"; else echo "FAIL $1"; fail=$((fail + 1)); fi; }
+
+log "building Linux Hello"
+work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
+(cd "$tree" && env -u CARGO_TARGET_DIR cargo build --release -q -p linuxhello-agent -p linuxhello-ctap -p linuxhello-tpm-provider -p linuxhello-ctl) & daemons=$!
+(cd "$tree/plasma" && env -u CARGO_TARGET_DIR cargo build --release -q -p linuxhello-prompt && env -u CARGO_TARGET_DIR bash linuxhello-plasma/build-plugin.sh >/dev/null)
+wait "$daemons"
+mkdir "$work/bin" "$work/prompt"
+cp "$tree"/target/release/linuxhello-{agent,ctap,tpm-provider,ctl} "$tree/plasma/target/release/linuxhello-prompt" "$work/bin/"
+cp "$tree"/plasma/linuxhello-prompt/qml/*.qml "$work/prompt/"
+cp -r "$tree/plasma/target/release/qml" "$work/qml"
+cp -r "$tree/security" "$work/security"
+cp "$(dirname "$0")/vm-forge-input.py" "$work/forge.py"
+cat > "$work/client.py" <<'PY'
+# One request to the virtual key, as a browser sends it: client.py info | make | get. Prints one line.
+import os, pickle, sys
+from fido2.ctap import CtapError
+from fido2.ctap2 import Ctap2
+from fido2.hid import CtapHidDevice
+kept, rp = "/tmp/lh649-credential", "example.org"
+try:
+    key = Ctap2(next(CtapHidDevice.list_devices()))
+    if sys.argv[1] == "info":
+        print("info", key.info.options)
+    elif sys.argv[1] == "make":
+        made = key.make_credential(os.urandom(32), {"id": rp, "name": rp}, {"id": b"lh", "name": "lh"},
+                                   [{"type": "public-key", "alg": -7}], options={"uv": True})
+        data = made.auth_data.credential_data
+        pickle.dump((data.credential_id, dict(data.public_key)), open(kept, "wb"))
+        print("made", "uv" if made.auth_data.is_user_verified() else "no-uv")
+    else:
+        from fido2.cose import CoseKey
+        credential, public = pickle.load(open(kept, "rb"))
+        digest = os.urandom(32)
+        got = key.get_assertion(rp, digest, [{"type": "public-key", "id": credential}], options={"uv": True})
+        got.verify(digest, CoseKey.parse(public))  # raises when the signature is wrong
+        print("signed", "uv" if got.auth_data.is_user_verified() else "no-uv")
+except CtapError as error:
+    print("refused", hex(int(error.code)))
+except StopIteration:
+    print("no key")
+PY
+
+log "installing it in the VM"
+tar -C "$work" -cz . | r 'rm -rf /tmp/lh649; mkdir -p /tmp/lh649 && tar -C /tmp/lh649 -xz && chmod -R a+rX /tmp/lh649'
+r 'sudo bash -s' <<'REMOTE'
+set -euo pipefail
+cd /tmp/lh649
+python3 -c 'import fido2' 2>/dev/null || { apt-get update -q >/dev/null; DEBIAN_FRONTEND=noninteractive apt-get install -y -q python3-fido2 >/dev/null; }
+systemctl stop 'linuxhello-prompt@*' linuxhello-ctap linuxhello-agent linuxhello-tpm-provider 2>/dev/null || true
+systemd-sysusers security/systemd/linuxhello.sysusers
+install -d /usr/libexec/linuxhello /usr/share/linuxhello/prompt /usr/lib/linuxhello
+install -m 755 bin/linuxhello-{agent,ctap,tpm-provider,prompt} /usr/libexec/linuxhello/
+install -m 755 bin/linuxhello-ctl /usr/bin/
+install -m 644 prompt/*.qml /usr/share/linuxhello/prompt/
+rm -rf /usr/lib/linuxhello/qml; cp -r qml /usr/lib/linuxhello/; chmod -R a+rX /usr/lib/linuxhello
+install -m 644 security/dbus/*.conf /usr/share/dbus-1/system.d/
+install -m 644 security/dbus/*.service /usr/share/dbus-1/system-services/
+install -m 644 security/polkit/*.rules /etc/polkit-1/rules.d/
+install -m 644 security/polkit/*.policy /usr/share/polkit-1/actions/
+install -m 644 security/udev/*.rules /etc/udev/rules.d/
+install -m 644 security/systemd/linuxhello-{agent,ctap,tpm-provider}.service security/systemd/linuxhello-prompt@.service /usr/lib/systemd/system/
+install -m 644 security/apparmor/linuxhello-{agent,ctap,tpm-provider,prompt} /etc/apparmor.d/
+apparmor_parser -r -K /etc/apparmor.d/linuxhello-{agent,ctap,tpm-provider,prompt}
+modprobe uhid; udevadm control --reload; udevadm trigger --subsystem-match=misc --action=add; udevadm settle
+systemctl reload dbus; systemctl restart polkit; systemctl daemon-reload; systemctl reset-failed
+# A throwaway software TPM that allows many wrong tries, and no PIN from an earlier run.
+tpm2_dictionarylockout --clear-lockout; tpm2_dictionarylockout --setup-parameters --max-tries=100 --recovery-time=10 --lockout-recovery-time=10
+rm -rf /var/lib/linuxhello/users /var/lib/linuxhello/pinlock.toml /tmp/lh649-credential
+systemctl start linuxhello-tpm-provider; sleep 2
+systemctl start linuxhello-agent; sleep 1; systemctl start linuxhello-ctap
+REMOTE
+
+if ! r 'pgrep -u lh -x kwin_wayland' >/dev/null; then
+  log "a Plasma session for lh"
+  r 'bash -s' <<'REMOTE'
+ex=$(grep -E '^Exec=' /usr/share/wayland-sessions/plasma.desktop | cut -d= -f2-)
+[ -f /etc/greetd/config.toml.lh649 ] || sudo cp /etc/greetd/config.toml /etc/greetd/config.toml.lh649
+printf '\n[initial_session]\ncommand = "env XDG_SESSION_TYPE=wayland XDG_SESSION_DESKTOP=KDE XDG_CURRENT_DESKTOP=KDE %s"\nuser = "lh"\n' "$ex" | sudo tee -a /etc/greetd/config.toml >/dev/null
+sudo systemd-run --quiet --collect --unit=lh649-login sh -c "systemctl stop greetd; loginctl terminate-user lh; sleep 8; rm -f /run/greetd.run; systemctl restart greetd"
+REMOTE
+  for _ in $(seq 30); do sleep 2; r 'pgrep -u lh -x plasmashell' >/dev/null 2>&1 && break; done
+  r 'pgrep -u lh -x kwin_wayland' >/dev/null || die "no Plasma session"
+  sleep 5
+fi
+keys() {
+  python3 - "$LH_VM_DIR/monitor.sock" "$@" <<'PY'
+import socket, sys, time
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); time.sleep(0.2); s.recv(4096)
+for key in sys.argv[2:]: s.sendall(f"sendkey {key}\n".encode()); time.sleep(0.15)
+time.sleep(0.5)
+PY
+}
+U=linuxhello-prompt@1000.service
+since=$(r 'date "+%F %T"')
+keys shift # a screen that went dark for being idle is on again
+
+# Sends a request, waits for the window, takes a screenshot unless its name is -, types the keys, and leaves the client's line in $answer and
+# whether the window ran in $window.
+answer='' window='' send=keys
+ask() { # make|get, screenshot name, keys...
+  local what=$1 shot=$2; shift 2
+  r "rm -f /tmp/lh649-answer; nohup sh -c 'python3 /tmp/lh649/client.py $what > /tmp/lh649-answer 2>&1; echo end >> /tmp/lh649-answer' >/dev/null 2>&1 &"
+  window=$(r "for _ in \$(seq 30); do systemctl is-active --quiet $U && break; sleep 0.2; done; systemctl is-active $U; sleep 2" || true)
+  [ "$shot" = - ] || bash "$vm" screenshot "$out/$shot.png" >/dev/null
+  "$send" "$@"
+  answer=$(r 'for _ in $(seq 50); do grep -q "^end$" /tmp/lh649-answer 2>/dev/null && break; sleep 0.2; done; for _ in $(seq 20); do systemctl is-active --quiet '$U' || break; sleep 0.1; done; cat /tmp/lh649-answer' | grep -v '^end$' || true)
+  echo "INFO $what: window $window, answer: $answer"
+}
+# The same keys as Linux input codes, sent by a program of the person inside the session, on $route.
+route='' said=''
+forged() {
+  said=$(r "XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus python3 /tmp/lh649/forge.py $route $*")
+}
+gone() { ! r "systemctl is-active --quiet $U"; }
+
+log "before a PIN is set"
+check "every_unit_runs" 'r systemctl is-active linuxhello-agent linuxhello-ctap linuxhello-tpm-provider'
+info=$(r 'python3 /tmp/lh649/client.py info'); echo "INFO $info"
+check "without_a_pin_the_key_offers_no_verification" 'grep -q "^info" <<<"$info" && ! grep -q "'"'uv'"': True" <<<"$info"'
+check "a_pin_is_set" 'r "printf \"246810\n246810\n\" | linuxhello-ctl pin set" | grep -q "Done"'
+
+log "requests through the window"
+info=$(r 'python3 /tmp/lh649/client.py info'); echo "INFO $info"
+check "with_a_pin_the_key_offers_verification" 'grep -q "'"'uv'"': True" <<<"$info"'
+ask make 01-create 2 4 6 8 1 0 ret
+check "the_right_pin_in_the_window_makes_a_passkey" '[ "$window" = active ] && [ "$answer" = "made uv" ]'
+check "the_window_is_gone_after_the_answer" gone
+ask get 02-sign-in 2 4 6 8 1 0 ret
+check "the_right_pin_in_the_window_signs_and_the_signature_verifies" '[ "$window" = active ] && [ "$answer" = "signed uv" ]'
+check "the_window_is_gone_after_the_sign_in" gone
+ask get 03-wrong-pin 9 9 9 9 9 9 ret
+check "a_wrong_pin_signs_nothing" '[ "$window" = active ] && grep -q "^refused" <<<"$answer"'
+ask get 04-escape esc
+check "escape_signs_nothing" '[ "$window" = active ] && grep -q "^refused" <<<"$answer"'
+r 'sudo mv /etc/polkit-1/rules.d/51-linuxhello-prompt.rules /tmp/lh649/; sudo systemctl restart polkit; sleep 1'
+ask get 05-no-window shift
+check "without_polkits_permission_there_is_no_window_and_no_signature" '[ "$window" != active ] && grep -q "^refused" <<<"$answer"'
+r 'sudo mv /tmp/lh649/51-linuxhello-prompt.rules /etc/polkit-1/rules.d/; sudo systemctl restart polkit'
+
+log "keystrokes and clicks sent by another program of the person"
+send=forged
+# KWin offers fake input only to a program that a desktop file names, and the person's own folder counts.
+r 'rm -f ~/.local/share/applications/lh664-forge.desktop; XDG_RUNTIME_DIR=/run/user/1000 kbuildsycoca6 >/dev/null 2>&1; sleep 1'
+route=fake; forged 42; echo "INFO fake input, not declared: $said"
+check "fake_input_is_not_offered_to_an_undeclared_program" '[ "$said" = "not offered" ]'
+r 'mkdir -p ~/.local/share/applications; printf "[Desktop Entry]\nType=Application\nName=Forge\nExec=%s\nNoDisplay=true\nX-KDE-Wayland-Interfaces=org_kde_kwin_fake_input\n" "$(readlink -f /usr/bin/python3)" > ~/.local/share/applications/lh664-forge.desktop; XDG_RUNTIME_DIR=/run/user/1000 kbuildsycoca6 >/dev/null 2>&1; sleep 1'
+for route in fake eis; do
+  # Enter without a PIN does nothing, so Escape follows it to end the request.
+  ask get - 28 28 28 1
+  check "${route}_a_forged_enter_signs_nothing" '[ "$window" = active ] && [ "$said" = sent ] && grep -q "^refused" <<<"$answer"'
+  ask get - 1
+  check "${route}_a_forged_escape_only_refuses" '[ "$window" = active ] && [ "$said" = sent ] && grep -q "^refused" <<<"$answer"'
+  ask get - 10 10 10 10 10 10 28
+  check "${route}_a_forged_wrong_pin_signs_nothing" '[ "$window" = active ] && [ "$said" = sent ] && grep -q "^refused" <<<"$answer"'
+  # The exposure ADR-0020 accepts, and the proof that forged keys do arrive in the checks above.
+  ask get - 3 5 7 9 2 11 28
+  check "${route}_forged_keys_arrive_so_a_known_pin_signs" '[ "$window" = active ] && [ "$answer" = "signed uv" ]'
+done
+route=fake
+# The window is in the middle of the screen. The grid leaves out the title bar, so only a click on
+# Refuse can end the request, and the refusal proves that the clicks arrive.
+area=$(python3 -c 'import struct,sys; w, h = struct.unpack(">II", open(sys.argv[1], "rb").read(24)[16:]); print(w//2-215, h//2-115, w//2+215, h//2+115, sep=":")' "$out/02-sign-in.png")
+ask get 06-clicks "clicks:$area"
+check "forged_clicks_all_over_the_window_arrive_and_only_refuse" '[ "$window" = active ] && [ "$said" = sent ] && grep -q "^refused" <<<"$answer"'
+send=keys
+
+denied=$(r "sudo journalctl --since '$since' -o cat --no-pager | grep 'apparmor=\"DENIED\"' | grep linuxhello" || true)
+[ -z "$denied" ] || sed -E 's/.*(apparmor="DENIED")/INFO \1/; s/ pid=.* label=/ label=/' <<<"$denied" | sort | uniq -c | head
+check "no_profile_denies_anything" '[ -z "$denied" ]'
+r "sudo journalctl --since '$since' -o cat --no-pager -u linuxhello-agent -u linuxhello-ctap -u $U | tail -15" | sed 's/^/INFO log: /'
+
+log "put the VM back"
+r 'rm -f ~/.local/share/applications/lh664-forge.desktop; XDG_RUNTIME_DIR=/run/user/1000 kbuildsycoca6 >/dev/null 2>&1' || true
+r 'sudo bash -s' <<'REMOTE' || true
+systemctl stop 'linuxhello-prompt@*' linuxhello-ctap linuxhello-agent linuxhello-tpm-provider
+apparmor_parser -R /etc/apparmor.d/linuxhello-prompt; apparmor_parser -R /etc/apparmor.d/linuxhello-ctap
+rm -rf /etc/apparmor.d/linuxhello-{prompt,ctap} /usr/lib/systemd/system/linuxhello-{ctap.service,prompt@.service} /usr/libexec/linuxhello/linuxhello-{ctap,prompt} /usr/share/linuxhello/prompt /usr/lib/linuxhello/qml /etc/polkit-1/rules.d/51-linuxhello-prompt.rules /etc/udev/rules.d/7[012]-linuxhello-*.rules
+rm -rf /var/lib/linuxhello/users /var/lib/linuxhello/pinlock.toml /tmp/lh649 /tmp/lh649-*
+[ -f /etc/greetd/config.toml.lh649 ] && mv /etc/greetd/config.toml.lh649 /etc/greetd/config.toml
+udevadm control --reload; udevadm trigger --subsystem-match=misc --action=add; systemctl daemon-reload; systemctl restart polkit
+REMOTE
+[ "$fail" -eq 0 ] && echo "ALL PASSED" || echo "$fail FAILED"
+exit "$fail"
