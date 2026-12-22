@@ -70,7 +70,7 @@ help:
 	@echo "  make vm-move TO=/dir      move every VM (stopped) to another root and write it into that file"
 	@echo "  make vm-test-agent        install the Agent with its bus policy, unit and AppArmor profile in the VM and test the confinement"
 	@echo "  make vm-test-agent-all    the same on every release (boots each VM; the images must be downloaded)"
-	@echo "  make vm-test-fingerprint  the fingerprint method against the real fprintd in the VM (installs fprintd there; virtual finger; needs VM_RELEASE=26.04)"
+	@echo "  make vm-test-fingerprint  the fingerprint method against the real fprintd in the VM (installs fprintd there; virtual finger)"
 	@echo "  make vm-test-face HOWDY_DEB=<deb> FACE_IMAGE=<picture>  the face method against the real Howdy 3 in the VM (loopback camera; needs VM_RELEASE=26.04)"
 	@echo "  make vm-test-pam-sudo     the PAM module in real sudo: right, wrong and empty PIN, stopped Agent; Ubuntu 26.04 VM"
 	@echo "  make vm-test-unlock-window the unlock window in the TPM: opened by the lock screen's PIN, closed by lock, logout, Agent start and reboot; Ubuntu 26.04 VM"
