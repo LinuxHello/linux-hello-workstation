@@ -118,24 +118,31 @@ check "with_a_wrong_display_name_no_window_is_drawn" '! grep -q "shown platform"
 stop
 
 # The unit that linux-hello ships, with only the program swapped for the stand-in (its profile does
-# not exist yet, so the profile check and AppArmorProfile= are taken out). $1 is the drop-in's
-# extra [Service] lines.
+# not exist yet, so the profile check and AppArmorProfile= are taken out). $1 is "stripped" to drop
+# the unit's two session variables; $2 is the drop-in's extra [Service] lines.
 shipped() {
-  bash "$vm" ssh "sudo tee /etc/systemd/system/linuxhello-prompt@.service >/dev/null" <"$unit_file"
-  r "sudo install -d /etc/systemd/system/linuxhello-prompt@.service.d && printf '[Service]\nExecStartPre=\nAppArmorProfile=\nExecStart=\nExecStart=/usr/bin/python3 /usr/local/libexec/linuxhello/lh-prompt-window.py\n$1\n' | sudo tee /etc/systemd/system/linuxhello-prompt@.service.d/spike.conf >/dev/null && sudo systemctl daemon-reload"
+  if [ "$1" = stripped ]; then grep -vE '^Environment=(XDG_RUNTIME_DIR|QT_QPA_PLATFORM)=' "$unit_file"; else cat "$unit_file"; fi |
+    bash "$vm" ssh "sudo tee /etc/systemd/system/linuxhello-prompt@.service >/dev/null"
+  r "sudo install -d /etc/systemd/system/linuxhello-prompt@.service.d && printf '[Service]\nExecStartPre=\nAppArmorProfile=\nExecStart=\nExecStart=/usr/bin/python3 /usr/local/libexec/linuxhello/lh-prompt-window.py\n$2\n' | sudo tee /etc/systemd/system/linuxhello-prompt@.service.d/spike.conf >/dev/null && sudo systemctl daemon-reload"
 }
 if [[ -f "$unit_file" ]]; then
   log "the shipped unit, with its hardening"
+  vars='Environment=XDG_RUNTIME_DIR=/run/user/%%i'
   stop
-  shipped ""
-  l=$(run); echo "INFO as shipped: $(tr '\n' ' ' <<<"$l" | head -c 500)"
+  shipped stripped ""
+  l=$(run); echo "INFO without the two variables: $(tr '\n' ' ' <<<"$l" | head -c 500)"
   check "the_shipped_unit_without_a_runtime_directory_variable_draws_no_window" '! grep -q "shown platform" <<<"$l"'
   stop
-  shipped 'Environment=XDG_RUNTIME_DIR=/run/user/%%i'
-  l=$(run); echo "INFO with XDG_RUNTIME_DIR: $(tr '\n' ' ' <<<"$l" | head -c 500)"
+  shipped stripped "$vars"
+  l=$(run); echo "INFO with XDG_RUNTIME_DIR only: $(tr '\n' ' ' <<<"$l" | head -c 500)"
   stop
-  shipped 'Environment=XDG_RUNTIME_DIR=/run/user/%%i\nEnvironment=QT_QPA_PLATFORM=wayland'
-  l=$(run); echo "INFO with XDG_RUNTIME_DIR and QT_QPA_PLATFORM: $(tr '\n' ' ' <<<"$l" | head -c 500)"
+  # A unit that already sets both is run exactly as shipped; an older one gets them added.
+  if grep -q '^Environment=QT_QPA_PLATFORM=' "$unit_file"; then
+    shipped as-is ""
+  else
+    shipped as-is "$vars\\nEnvironment=QT_QPA_PLATFORM=wayland"
+  fi
+  l=$(run); echo "INFO with both variables: $(tr '\n' ' ' <<<"$l" | head -c 500)"
   bash "$vm" screenshot "$out/02-shipped-unit.png" >/dev/null
   check "the_shipped_unit_with_those_two_variables_draws_a_window" 'grep -q "shown platform=wayland .*screen=[^(]" <<<"$l"'
   stop
