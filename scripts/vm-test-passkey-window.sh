@@ -166,6 +166,15 @@ ask get 03-wrong-pin 9 9 9 9 9 9 ret
 check "a_wrong_pin_signs_nothing" '[ "$window" = active ] && grep -q "^refused" <<<"$answer"'
 ask get 04-escape esc
 check "escape_signs_nothing" '[ "$window" = active ] && grep -q "^refused" <<<"$answer"'
+# linux-hello#668: the window dies without an answer. The client must hear of it long before the 120 s limit.
+kill_window() { r "sudo systemctl kill --signal=KILL $U"; died=$SECONDS; }
+send=kill_window died=0
+ask get -
+took=$((SECONDS - died)); echo "INFO refused after $took s"
+check "a_window_that_dies_refuses_the_request_at_once" '[ "$window" = active ] && grep -q "^refused" <<<"$answer" && [ "$took" -le 4 ]'
+send=keys
+ask get - 2 4 6 8 1 0 ret
+check "the_next_request_after_that_works" '[ "$window" = active ] && [ "$answer" = "signed uv" ]'
 r 'sudo mv /etc/polkit-1/rules.d/51-linuxhello-prompt.rules /tmp/lh649/; sudo systemctl restart polkit; sleep 1'
 ask get 05-no-window shift
 check "without_polkits_permission_there_is_no_window_and_no_signature" '[ "$window" != active ] && grep -q "^refused" <<<"$answer"'
