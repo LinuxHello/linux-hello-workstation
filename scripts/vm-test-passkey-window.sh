@@ -226,6 +226,17 @@ check_time() {
 check "ten_sign_ins_are_signed_and_stay_within_the_software_tpm_limit" check_time
 sed 's/^/INFO /' "$work/times"
 
+# linux-hello#157: the policy asks for a second passkey, so the window reminds of one and stops nothing.
+r 'sudo bash -s' <<'REMOTE'
+install -d -m 755 /etc/linuxhello/policy.d
+printf '[rp_class.two]\nmatch = ["two.example"]\nrequire_second_credential = true\n' > /etc/linuxhello/policy.d/99-lh157.toml
+chmod 644 /etc/linuxhello/policy.d/99-lh157.toml
+REMOTE
+ask alice 10-reminder 2 4 6 8 1 0 ret
+check "with_the_reminder_a_passkey_is_made_as_usual" '[ "$window" = active ] && [ "$answer" = "made alice" ]'
+ask any 11-no-reminder ret shift shift shift shift shift shift shift shift 2 4 6 8 1 0 ret
+check "a_sign_in_there_works_as_usual" 'grep -q "^signed" <<<"$answer"'
+r 'sudo rm -f /etc/linuxhello/policy.d/99-lh157.toml'
 r 'sudo mv /etc/polkit-1/rules.d/51-linuxhello-prompt.rules /tmp/lh649/; sudo systemctl restart polkit; sleep 1'
 ask get 05-no-window shift
 check "without_polkits_permission_there_is_no_window_and_no_signature" '[ "$window" != active ] && grep -q "^refused" <<<"$answer"'
@@ -280,6 +291,7 @@ r 'sudo bash -s' <<'REMOTE' || true
 systemctl stop 'linuxhello-prompt@*' linuxhello-ctap linuxhello-agent linuxhello-tpm-provider
 apparmor_parser -R /etc/apparmor.d/linuxhello-prompt; apparmor_parser -R /etc/apparmor.d/linuxhello-ctap
 rm -rf /etc/apparmor.d/linuxhello-{prompt,ctap} /usr/lib/systemd/system/linuxhello-{ctap.service,prompt@.service} /usr/libexec/linuxhello/linuxhello-{ctap,prompt} /usr/share/linuxhello/prompt /usr/lib/linuxhello/qml /etc/polkit-1/rules.d/51-linuxhello-prompt.rules /etc/udev/rules.d/7[012]-linuxhello-*.rules
+rm -f /etc/linuxhello/policy.d/99-lh157.toml
 rm -rf /var/lib/linuxhello/users /var/lib/linuxhello/pinlock.toml /tmp/lh649 /tmp/lh649-*
 [ -f /etc/greetd/config.toml.lh649 ] && mv /etc/greetd/config.toml.lh649 /etc/greetd/config.toml
 udevadm control --reload; udevadm trigger --subsystem-match=misc --action=add; systemctl daemon-reload; systemctl restart polkit
