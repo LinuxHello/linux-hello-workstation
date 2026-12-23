@@ -42,8 +42,9 @@ cp "$tree"/plasma/linuxhello-prompt/qml/*.qml "$work/prompt/"
 cp -r "$tree/security" "$work/security"
 cp "$(dirname "$0")/vm-forge-input.py" "$work/forge.py"
 cat > "$work/client.py" <<'PY'
-# One request to the virtual key, as a browser sends it: client.py info | make | get. Prints one line.
-import os, pickle, sys
+# One request to the virtual key, as a browser sends it: client.py info | make | get | time (get, and
+# when it started and ended). Prints one line.
+import os, pickle, sys, time
 from fido2.ctap import CtapError
 from fido2.ctap2 import Ctap2
 from fido2.hid import CtapHidDevice
@@ -66,9 +67,11 @@ try:
         from fido2.cose import CoseKey
         credential, public = pickle.load(open(kept, "rb"))
         digest = os.urandom(32)
+        start = time.time()
         got = key.get_assertion(rp, digest, [{"type": "public-key", "id": credential}], options={"uv": True})
+        end = time.time()
         got.verify(digest, CoseKey.parse(public))  # raises when the signature is wrong
-        print("signed", "uv" if got.auth_data.is_user_verified() else "no-uv")
+        print("signed", "uv" if got.auth_data.is_user_verified() else "no-uv", *([start, end] if sys.argv[1] == "time" else []))
 except CtapError as error:
     print("refused", hex(int(error.code)))
 except StopIteration:
@@ -179,6 +182,17 @@ check "a_window_that_dies_refuses_the_request_at_once" '[ "$window" = active ] &
 send=keys
 ask get - 2 4 6 8 1 0 ret
 check "the_next_request_after_that_works" '[ "$window" = active ] && [ "$answer" = "signed uv" ]'
+
+log "how long a sign-in takes, without the person's time (linux-hello#210)"
+# A software TPM: this finds a regression and says nothing about the 700 ms budget on a hardware TPM.
+# Measured 2026-12-23: a median of 2.0 s on Ubuntu 26.04 and 2.2 s on 24.04, most of it in 27 TPM
+# commands (linux-hello#688). Lower the limit when that number falls.
+check_time() {
+  python3 "$(dirname "$0")/vm-passkey-budget.py" "$LH_VM_DIR/monitor.sock" 10 "${LH_SIGN_IN_LIMIT_MS:-3000}" -- bash "$vm" ssh > "$work/times"
+}
+check "ten_sign_ins_are_signed_and_stay_within_the_software_tpm_limit" check_time
+sed 's/^/INFO /' "$work/times"
+
 r 'sudo mv /etc/polkit-1/rules.d/51-linuxhello-prompt.rules /tmp/lh649/; sudo systemctl restart polkit; sleep 1'
 ask get 05-no-window shift
 check "without_polkits_permission_there_is_no_window_and_no_signature" '[ "$window" != active ] && grep -q "^refused" <<<"$answer"'
