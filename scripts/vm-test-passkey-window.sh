@@ -24,6 +24,7 @@ source "$(dirname "$0")/../common.sh"
 source "$(dirname "$0")/vm-config.sh"
 : "${LH_VM_DIR:=$LH_VM_ROOT/${LH_VM_NAME:-linux-hello-vm}}"
 vm="$(dirname "$0")/vm.sh"
+scripts="$(cd "$(dirname "$0")" && pwd)"
 out="${1:-passkey-shots}"
 tree="${LH_TREE:-${CLONE_DIR:-$(dirname "$0")/../../linux-hello}}"
 mkdir -p "$out"
@@ -42,8 +43,9 @@ cp "$tree"/plasma/linuxhello-prompt/qml/*.qml "$work/prompt/"
 cp -r "$tree/security" "$work/security"
 cp "$(dirname "$0")/vm-forge-input.py" "$work/forge.py"
 cat > "$work/client.py" <<'PY'
-# One request to the virtual key, as a browser sends it: client.py info | make | get. Prints one line.
-import os, pickle, sys
+# One request to the virtual key, as a browser sends it: client.py info | make | get | time (get, and
+# when it started and ended). Prints one line.
+import os, pickle, sys, time
 from fido2.ctap import CtapError
 from fido2.ctap2 import Ctap2
 from fido2.hid import CtapHidDevice
@@ -66,9 +68,11 @@ try:
         from fido2.cose import CoseKey
         credential, public = pickle.load(open(kept, "rb"))
         digest = os.urandom(32)
+        start = time.time()
         got = key.get_assertion(rp, digest, [{"type": "public-key", "id": credential}], options={"uv": True})
+        end = time.time()
         got.verify(digest, CoseKey.parse(public))  # raises when the signature is wrong
-        print("signed", "uv" if got.auth_data.is_user_verified() else "no-uv")
+        print("signed", "uv" if got.auth_data.is_user_verified() else "no-uv", *([start, end] if sys.argv[1] == "time" else []))
 except CtapError as error:
     print("refused", hex(int(error.code)))
 except StopIteration:
@@ -131,6 +135,8 @@ PY
 U=linuxhello-prompt@1000.service
 since=$(r 'date "+%F %T"')
 keys shift # a screen that went dark for being idle is on again
+# Plasma locks a session that was idle, and a locked session has no virtual key (ADR-0025).
+r 'sudo loginctl unlock-sessions; for _ in $(seq 20); do pgrep -u lh -f kscreenlocker_greet >/dev/null || break; sleep 0.5; done; sleep 1'
 
 # Sends a request, waits for the window, takes a screenshot unless its name is -, types the keys, and leaves the client's line in $answer and
 # whether the window ran in $window.
@@ -179,6 +185,17 @@ check "a_window_that_dies_refuses_the_request_at_once" '[ "$window" = active ] &
 send=keys
 ask get - 2 4 6 8 1 0 ret
 check "the_next_request_after_that_works" '[ "$window" = active ] && [ "$answer" = "signed uv" ]'
+
+log "how long a sign-in takes, without the person's time (linux-hello#210)"
+# A software TPM: this finds a regression and says nothing about the 700 ms budget on a hardware TPM.
+# Measured 2026-12-23 with linux-hello#694: a median of 0.75 s on Ubuntu 26.04 and 0.90 s on 24.04. Before it, when the
+# window loaded OpenGL, 1.0 s and 1.15 s; before linux-hello#688, 2.0 s and 2.2 s.
+check_time() {
+  (cd "$LH_VM_DIR" && python3 "$scripts/vm-passkey-budget.py" 10 "${LH_SIGN_IN_LIMIT_MS:-1100}") > "$work/times"
+}
+check "ten_sign_ins_are_signed_and_stay_within_the_software_tpm_limit" check_time
+sed 's/^/INFO /' "$work/times"
+
 r 'sudo mv /etc/polkit-1/rules.d/51-linuxhello-prompt.rules /tmp/lh649/; sudo systemctl restart polkit; sleep 1'
 ask get 05-no-window shift
 check "without_polkits_permission_there_is_no_window_and_no_signature" '[ "$window" != active ] && grep -q "^refused" <<<"$answer"'
