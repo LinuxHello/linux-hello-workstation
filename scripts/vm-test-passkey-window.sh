@@ -12,7 +12,7 @@
 # Run it directly: `make` points at the VM without a desktop. It needs a desktop VM
 # (scripts/vm-desktop.sh), Ubuntu 24.04 or 26.04. The programs are built here, or in the VM when that
 # runs another release (scripts/vm-build.sh). $LH_TREE is the linux-hello tree to test (default:
-# $CLONE_DIR). It changes only the VM: it installs python3-fido2 from the Ubuntu archive, installs
+# $CLONE_DIR). It changes only the VM: it installs python3-fido2 and keepassxc from the Ubuntu archive, installs
 # Linux Hello, sets a PIN for lh, and removes the PIN, the passkeys and the window again. The client is
 # python-fido2, not a browser.
 #
@@ -37,7 +37,7 @@ check() { if eval "$2" >/dev/null 2>&1; then echo "PASS $1"; else echo "FAIL $1"
 
 log "building Linux Hello"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
-vm_build "$tree" "$work" linuxhello-agent linuxhello-ctap linuxhello-tpm-provider linuxhello-ctl
+vm_build "$tree" "$work" linuxhello-agent linuxhello-ctap linuxhello-tpm-provider linuxhello-ctl linuxhello-kpxc-bridge
 mkdir "$work/prompt"
 cp "$tree"/plasma/linuxhello-prompt/qml/*.qml "$work/prompt/"
 cp -r "$tree/security" "$work/security"
@@ -103,7 +103,8 @@ python3 -c 'import fido2' 2>/dev/null || { apt-get update -q >/dev/null; DEBIAN_
 systemctl stop 'linuxhello-prompt@*' linuxhello-ctap linuxhello-agent linuxhello-tpm-provider 2>/dev/null || true
 systemd-sysusers "$PWD/security/systemd/linuxhello.sysusers" # Ubuntu 24.04 wants the whole path
 install -d /usr/libexec/linuxhello /usr/share/linuxhello/prompt /usr/lib/linuxhello
-install -m 755 bin/linuxhello-{agent,ctap,tpm-provider,prompt} /usr/libexec/linuxhello/
+install -m 755 bin/linuxhello-{agent,ctap,tpm-provider,prompt,kpxc-bridge} /usr/libexec/linuxhello/
+command -v keepassxc-cli >/dev/null || { apt-get update -q >/dev/null; DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends keepassxc >/dev/null 2>&1; }
 install -m 755 bin/linuxhello-ctl /usr/bin/
 install -m 644 prompt/*.qml /usr/share/linuxhello/prompt/
 rm -rf /usr/lib/linuxhello/qml; cp -r qml /usr/lib/linuxhello/; chmod -R a+rX /usr/lib/linuxhello
@@ -114,14 +115,14 @@ install -m 644 security/polkit/*.rules /etc/polkit-1/rules.d/
 if [ "$(. /etc/os-release && echo "$ID $VERSION_ID")" = "ubuntu 24.04" ]; then install -m 644 security/polkit/ubuntu-24.04/*.rules /etc/polkit-1/rules.d/; fi
 install -m 644 security/polkit/*.policy /usr/share/polkit-1/actions/
 install -m 644 security/udev/*.rules /etc/udev/rules.d/
-install -m 644 security/systemd/linuxhello-{agent,ctap,tpm-provider}.service security/systemd/linuxhello-prompt@.service /usr/lib/systemd/system/
-install -m 644 security/apparmor/linuxhello-{agent,ctap,tpm-provider,prompt} /etc/apparmor.d/
-apparmor_parser -r -K /etc/apparmor.d/linuxhello-{agent,ctap,tpm-provider,prompt}
+install -m 644 security/systemd/linuxhello-{agent,ctap,tpm-provider}.service security/systemd/linuxhello-prompt@.service security/systemd/linuxhello-kpxc-bridge@.* /usr/lib/systemd/system/
+install -m 644 security/apparmor/linuxhello-{agent,ctap,tpm-provider,prompt,kpxc-bridge} /etc/apparmor.d/
+apparmor_parser -r -K /etc/apparmor.d/linuxhello-{agent,ctap,tpm-provider,prompt,kpxc-bridge}
 modprobe uhid; udevadm control --reload; udevadm trigger --subsystem-match=misc --action=add; udevadm settle
 systemctl reload dbus; systemctl restart polkit; systemctl daemon-reload; systemctl reset-failed
 # A throwaway software TPM that allows many wrong tries, and no PIN from an earlier run.
 tpm2_dictionarylockout --clear-lockout; tpm2_dictionarylockout --setup-parameters --max-tries=100 --recovery-time=10 --lockout-recovery-time=10
-rm -rf /var/lib/linuxhello/users /var/lib/linuxhello/pinlock.toml /tmp/lh649-credential
+rm -rf /var/lib/linuxhello/users /var/lib/linuxhello/pinlock.toml /tmp/lh649-credential /home/lh/.local/share/linuxhello /etc/linuxhello/policy.d/90-lh711.toml
 systemctl start linuxhello-tpm-provider; sleep 2
 systemctl start linuxhello-agent; sleep 1; systemctl start linuxhello-ctap
 REMOTE
@@ -280,6 +281,32 @@ ask get 06-clicks "clicks:$area"
 check "forged_clicks_all_over_the_window_arrive_and_only_refuse" '[ "$window" = active ] && [ "$said" = sent ] && grep -q "^refused" <<<"$answer"'
 send=keys
 
+log "portable passkeys, in the person's KeePassXC file (linux-hello#711)"
+r 'sudo bash -s' <<'REMOTE'
+install -d -m 755 /etc/linuxhello /etc/linuxhello/policy.d
+printf '[rp_class.portable]\nmatch = ["example.org", "two.example"]\nprovider = "keepassxc"\n' > /etc/linuxhello/policy.d/90-lh711.toml
+chmod 644 /etc/linuxhello/policy.d/90-lh711.toml
+REMOTE
+file=.local/share/linuxhello/passkeys.kdbx
+index=/var/lib/linuxhello/users/1000/credentials.toml
+tpms=$(r "sudo sha256sum $index")
+ask make - shift
+check "without_a_passkey_file_nothing_is_made_and_no_window_opens" '[ "$window" != active ] && [ "$answer" = "refused 0x30" ]'
+check "the_person_sets_up_the_file" 'r "printf \"246810\nlong pass phrase\nlong pass phrase\n\" | linuxhello-ctl passkey-file" | grep -q "Done\."'
+ask make 10-portable 2 4 6 8 1 0 ret
+check "a_portable_passkey_is_made_through_the_window" '[ "$window" = active ] && [ "$answer" = "made uv" ]'
+check "keepassxc_finds_it_in_the_file" 'r "echo long pass phrase | keepassxc-cli ls -q $file" | grep -q "example.org"'
+sleep 2 # the Agent renews its list of the file on its own time
+ask get 11-portable-sign-in 2 4 6 8 1 0 ret
+check "it_signs_and_the_signature_verifies" '[ "$window" = active ] && [ "$answer" = "signed uv" ]'
+ask get - 9 9 9 9 9 9 ret
+check "a_wrong_pin_signs_nothing_with_it" 'grep -q "^refused" <<<"$answer"'
+ask alice - 2 4 6 8 1 0 ret; sleep 2; ask bob - 2 4 6 8 1 0 ret; sleep 2
+ask any 12-portable-choice down ret shift shift shift shift shift shift shift shift 2 4 6 8 1 0 ret
+check "the_older_of_two_portable_accounts_can_be_picked_and_signs" '[ "$window" = active ] && [ "$answer" = "signed alice" ]'
+check "the_list_of_the_tpms_passkeys_is_unchanged" '[ -n "$tpms" ] && [ "$(r "sudo sha256sum $index")" = "$tpms" ]'
+r "sudo journalctl -u linuxhello-kpxc-bridge@1000.service --since '$since' -o cat --no-pager | grep '^linuxhello-kpxc-bridge:' | sort | uniq -c" | sed 's/^/INFO /' || true
+
 denied=$(r "sudo journalctl --since '$since' -o cat --no-pager | grep 'apparmor=\"DENIED\"' | grep linuxhello" || true)
 [ -z "$denied" ] || sed -E 's/.*(apparmor="DENIED")/INFO \1/; s/ pid=.* label=/ label=/' <<<"$denied" | sort | uniq -c | head
 check "no_profile_denies_anything" '[ -z "$denied" ]'
@@ -288,7 +315,8 @@ r "sudo journalctl --since '$since' -o cat --no-pager -u linuxhello-agent -u lin
 log "put the VM back"
 r "rm -f ~/.local/share/applications/lh664-forge.desktop; XDG_RUNTIME_DIR=/run/user/1000 $sycoca >/dev/null 2>&1" || true
 r 'sudo bash -s' <<'REMOTE' || true
-systemctl stop 'linuxhello-prompt@*' linuxhello-ctap linuxhello-agent linuxhello-tpm-provider
+systemctl stop 'linuxhello-prompt@*' 'linuxhello-kpxc-bridge@*' linuxhello-ctap linuxhello-agent linuxhello-tpm-provider
+rm -rf /etc/linuxhello/policy.d/90-lh711.toml /home/lh/.local/share/linuxhello
 apparmor_parser -R /etc/apparmor.d/linuxhello-prompt; apparmor_parser -R /etc/apparmor.d/linuxhello-ctap
 rm -rf /etc/apparmor.d/linuxhello-{prompt,ctap} /usr/lib/systemd/system/linuxhello-{ctap.service,prompt@.service} /usr/libexec/linuxhello/linuxhello-{ctap,prompt} /usr/share/linuxhello/prompt /usr/lib/linuxhello/qml /etc/polkit-1/rules.d/51-linuxhello-prompt.rules /etc/udev/rules.d/7[012]-linuxhello-*.rules
 rm -f /etc/linuxhello/policy.d/99-lh157.toml
