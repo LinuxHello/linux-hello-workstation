@@ -57,7 +57,9 @@ tpm_pidfile="$LH_VM_DIR/swtpm.pid"
 need() { command -v "$1" >/dev/null || die "$1 not installed ($2)"; }
 base_state() { stat -c '%s %Y' "$base_img"; }
 running() { [[ -f "$pidfile" ]] && kill -0 "$(cat "$pidfile")" 2>/dev/null; }
-ssh_opts=(-i "$key" -p "$LH_VM_SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
+# IdentitiesOnly: ssh would offer every key of a running ssh-agent first, and with several of them the VM
+# hangs up ("Too many authentication failures") before its own key is tried.
+ssh_opts=(-i "$key" -o IdentitiesOnly=yes -p "$LH_VM_SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
           -o LogLevel=ERROR -o ConnectTimeout=5)
 
 cmd_image() {
