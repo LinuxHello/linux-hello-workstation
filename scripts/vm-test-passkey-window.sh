@@ -187,10 +187,10 @@ check "the_next_request_after_that_works" '[ "$window" = active ] && [ "$answer"
 
 log "how long a sign-in takes, without the person's time (linux-hello#210)"
 # A software TPM: this finds a regression and says nothing about the 700 ms budget on a hardware TPM.
-# Measured 2026-12-23 with linux-hello#688: a median of 1.2 s on Ubuntu 26.04 and 1.4 s on 24.04. Before it, with six
-# TPM commands more and the storage key always loaded, 2.0 s on 26.04 and 2.2 s on 24.04.
+# Measured 2026-12-23 with linux-hello#694: a median of 0.75 s on Ubuntu 26.04 and 0.90 s on 24.04. Before it, when the
+# window loaded OpenGL, 1.0 s and 1.15 s; before linux-hello#688, 2.0 s and 2.2 s.
 check_time() {
-  python3 "$(dirname "$0")/vm-passkey-budget.py" "$LH_VM_DIR/monitor.sock" 10 "${LH_SIGN_IN_LIMIT_MS:-1900}" -- bash "$vm" ssh > "$work/times"
+  python3 "$(dirname "$0")/vm-passkey-budget.py" "$LH_VM_DIR/monitor.sock" 10 "${LH_SIGN_IN_LIMIT_MS:-1100}" -- bash "$vm" ssh > "$work/times"
 }
 check "ten_sign_ins_are_signed_and_stay_within_the_software_tpm_limit" check_time
 sed 's/^/INFO /' "$work/times"
