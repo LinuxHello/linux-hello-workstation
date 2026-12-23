@@ -9,9 +9,9 @@
 #   export LH_VM_NAME=linux-hello-vm-2604-desktop LH_VM_RELEASE=26.04 LH_VM_SSH_PORT=2224
 #   scripts/vm.sh up && scripts/vm-test-passkey-window.sh [DIR]   screenshots go to DIR
 #
-# Run it directly: `make` points at the VM without a desktop. It needs the desktop VM of this
-# machine's release (scripts/vm-desktop.sh), because the programs are built here against this machine's
-# libraries, and what plasma/ needs to build. $LH_TREE is the linux-hello tree to test (default:
+# Run it directly: `make` points at the VM without a desktop. It needs a desktop VM
+# (scripts/vm-desktop.sh), Ubuntu 24.04 or 26.04. The programs are built here, or in the VM when that
+# runs another release (scripts/vm-build.sh). $LH_TREE is the linux-hello tree to test (default:
 # $CLONE_DIR). It changes only the VM: it installs python3-fido2 from the Ubuntu archive, installs
 # Linux Hello, sets a PIN for lh, and removes the PIN, the passkeys and the window again. The client is
 # python-fido2, not a browser.
@@ -30,18 +30,15 @@ mkdir -p "$out"
 bash "$vm" status | grep -q '^running' || die "the VM is not running: scripts/vm.sh up"
 [[ -f "$tree/security/apparmor/linuxhello-prompt" ]] || die "$tree has no prompt profile: set LH_TREE"
 r() { bash "$vm" ssh "$@"; }
+source "$(dirname "$0")/vm-build.sh"
 fail=0
 check() { if eval "$2" >/dev/null 2>&1; then echo "PASS $1"; else echo "FAIL $1"; fail=$((fail + 1)); fi; }
 
 log "building Linux Hello"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
-(cd "$tree" && env -u CARGO_TARGET_DIR cargo build --release -q -p linuxhello-agent -p linuxhello-ctap -p linuxhello-tpm-provider -p linuxhello-ctl) & daemons=$!
-(cd "$tree/plasma" && env -u CARGO_TARGET_DIR cargo build --release -q -p linuxhello-prompt && env -u CARGO_TARGET_DIR bash linuxhello-plasma/build-plugin.sh >/dev/null)
-wait "$daemons"
-mkdir "$work/bin" "$work/prompt"
-cp "$tree"/target/release/linuxhello-{agent,ctap,tpm-provider,ctl} "$tree/plasma/target/release/linuxhello-prompt" "$work/bin/"
+vm_build "$tree" "$work" linuxhello-agent linuxhello-ctap linuxhello-tpm-provider linuxhello-ctl
+mkdir "$work/prompt"
 cp "$tree"/plasma/linuxhello-prompt/qml/*.qml "$work/prompt/"
-cp -r "$tree/plasma/target/release/qml" "$work/qml"
 cp -r "$tree/security" "$work/security"
 cp "$(dirname "$0")/vm-forge-input.py" "$work/forge.py"
 cat > "$work/client.py" <<'PY'
@@ -50,6 +47,10 @@ import os, pickle, sys
 from fido2.ctap import CtapError
 from fido2.ctap2 import Ctap2
 from fido2.hid import CtapHidDevice
+from fido2.ctap2.base import Info
+# python3-fido2 1.1.2, on Ubuntu 24.04, wants a list of extensions, which CTAP lets a key leave out.
+parse = Info.from_dict.__func__
+Info.from_dict = classmethod(lambda cls, data: parse(cls, {2: [], **data}))
 kept, rp = "/tmp/lh649-credential", "example.org"
 try:
     key = Ctap2(next(CtapHidDevice.list_devices()))
@@ -96,7 +97,7 @@ set -euo pipefail
 cd /tmp/lh649
 python3 -c 'import fido2' 2>/dev/null || { apt-get update -q >/dev/null; DEBIAN_FRONTEND=noninteractive apt-get install -y -q python3-fido2 >/dev/null; }
 systemctl stop 'linuxhello-prompt@*' linuxhello-ctap linuxhello-agent linuxhello-tpm-provider 2>/dev/null || true
-systemd-sysusers security/systemd/linuxhello.sysusers
+systemd-sysusers "$PWD/security/systemd/linuxhello.sysusers" # Ubuntu 24.04 wants the whole path
 install -d /usr/libexec/linuxhello /usr/share/linuxhello/prompt /usr/lib/linuxhello
 install -m 755 bin/linuxhello-{agent,ctap,tpm-provider,prompt} /usr/libexec/linuxhello/
 install -m 755 bin/linuxhello-ctl /usr/bin/
@@ -105,6 +106,8 @@ rm -rf /usr/lib/linuxhello/qml; cp -r qml /usr/lib/linuxhello/; chmod -R a+rX /u
 install -m 644 security/dbus/*.conf /usr/share/dbus-1/system.d/
 install -m 644 security/dbus/*.service /usr/share/dbus-1/system-services/
 install -m 644 security/polkit/*.rules /etc/polkit-1/rules.d/
+# Ubuntu 24.04's polkit cannot name the caller's unit; it has rules of its own (linux-hello#666).
+if [ "$(. /etc/os-release && echo "$ID $VERSION_ID")" = "ubuntu 24.04" ]; then install -m 644 security/polkit/ubuntu-24.04/*.rules /etc/polkit-1/rules.d/; fi
 install -m 644 security/polkit/*.policy /usr/share/polkit-1/actions/
 install -m 644 security/udev/*.rules /etc/udev/rules.d/
 install -m 644 security/systemd/linuxhello-{agent,ctap,tpm-provider}.service security/systemd/linuxhello-prompt@.service /usr/lib/systemd/system/
@@ -122,7 +125,8 @@ REMOTE
 if ! r 'pgrep -u lh -x kwin_wayland' >/dev/null; then
   log "a Plasma session for lh"
   r 'bash -s' <<'REMOTE'
-ex=$(grep -E '^Exec=' /usr/share/wayland-sessions/plasma.desktop | cut -d= -f2-)
+# Ubuntu 24.04 names the Wayland session of Plasma 5 plasmawayland.
+ex=$(cat /usr/share/wayland-sessions/plasma{,wayland}.desktop 2>/dev/null | grep -m1 -E '^Exec=' | cut -d= -f2-)
 [ -f /etc/greetd/config.toml.lh649 ] || sudo cp /etc/greetd/config.toml /etc/greetd/config.toml.lh649
 printf '\n[initial_session]\ncommand = "env XDG_SESSION_TYPE=wayland XDG_SESSION_DESKTOP=KDE XDG_CURRENT_DESKTOP=KDE %s"\nuser = "lh"\n' "$ex" | sudo tee -a /etc/greetd/config.toml >/dev/null
 sudo systemd-run --quiet --collect --unit=lh649-login sh -c "systemctl stop greetd; loginctl terminate-user lh; sleep 8; rm -f /run/greetd.run; systemctl restart greetd"
@@ -158,7 +162,7 @@ ask() { # make|get, screenshot name, keys...
 # The same keys as Linux input codes, sent by a program of the person inside the session, on $route.
 route='' said=''
 forged() {
-  said=$(r "XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus python3 /tmp/lh649/forge.py $route $*")
+  said=$(r "XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /tmp/lh649/forge-python /tmp/lh649/forge.py $route $*")
 }
 gone() { ! r "systemctl is-active --quiet $U"; }
 
@@ -182,7 +186,7 @@ check "a_wrong_pin_signs_nothing" '[ "$window" = active ] && grep -q "^refused" 
 ask get 04-escape esc
 check "escape_signs_nothing" '[ "$window" = active ] && grep -q "^refused" <<<"$answer"'
 # linux-hello#668: the window dies without an answer. The client must hear of it long before the 120 s limit.
-kill_window() { r "sudo systemctl kill --signal=KILL $U"; died=$SECONDS; }
+kill_window() { r "sudo systemctl kill --kill-whom=main --signal=KILL $U"; died=$SECONDS; }
 send=kill_window died=0
 ask get -
 took=$((SECONDS - died)); echo "INFO refused after $took s"
@@ -213,11 +217,22 @@ r 'sudo mv /tmp/lh649/51-linuxhello-prompt.rules /etc/polkit-1/rules.d/; sudo sy
 log "keystrokes and clicks sent by another program of the person"
 send=forged
 # KWin offers fake input only to a program that a desktop file names, and the person's own folder counts.
-r 'rm -f ~/.local/share/applications/lh664-forge.desktop; XDG_RUNTIME_DIR=/run/user/1000 kbuildsycoca6 >/dev/null 2>&1; sleep 1'
+# The program is a copy of Python: Ubuntu 26.04 ships a desktop file for the original, and KWin reads
+# only one of the files that name a program.
+r 'cp "$(readlink -f /usr/bin/python3)" /tmp/lh649/forge-python'
+sycoca=$(r 'command -v kbuildsycoca6 || command -v kbuildsycoca5')  # Plasma 6 or Plasma 5
+r "rm -f ~/.local/share/applications/lh664-forge.desktop; XDG_RUNTIME_DIR=/run/user/1000 $sycoca >/dev/null 2>&1; sleep 1"
 route=fake; forged 42; echo "INFO fake input, not declared: $said"
 check "fake_input_is_not_offered_to_an_undeclared_program" '[ "$said" = "not offered" ]'
-r 'mkdir -p ~/.local/share/applications; printf "[Desktop Entry]\nType=Application\nName=Forge\nExec=%s\nNoDisplay=true\nX-KDE-Wayland-Interfaces=org_kde_kwin_fake_input\n" "$(readlink -f /usr/bin/python3)" > ~/.local/share/applications/lh664-forge.desktop; XDG_RUNTIME_DIR=/run/user/1000 kbuildsycoca6 >/dev/null 2>&1; sleep 1'
-for route in fake eis; do
+r 'mkdir -p ~/.local/share/applications; printf "[Desktop Entry]\nType=Application\nName=Forge\nExec=%s\nNoDisplay=true\nX-KDE-Wayland-Interfaces=org_kde_kwin_fake_input\n" /tmp/lh649/forge-python > ~/.local/share/applications/lh664-forge.desktop'
+r "XDG_RUNTIME_DIR=/run/user/1000 $sycoca >/dev/null 2>&1; sleep 1"
+# KWin 5, on Ubuntu 24.04, has no such channel for remote desktops; then only the refusal is checked.
+routes='fake eis'
+if r 'dpkg --compare-versions "$(dpkg-query -W -f="\${Version}" kwin-wayland)" lt 4:6'; then
+  routes=fake route=eis; forged 1; echo "INFO the remote-desktop channel: $said"
+  check "kwin_5_opens_no_remote_desktop_channel" 'grep -q "^refused" <<<"$said"'
+fi
+for route in $routes; do
   # Enter without a PIN does nothing, so Escape follows it to end the request.
   ask get - 28 28 28 1
   check "${route}_a_forged_enter_signs_nothing" '[ "$window" = active ] && [ "$said" = sent ] && grep -q "^refused" <<<"$answer"'
@@ -243,7 +258,7 @@ check "no_profile_denies_anything" '[ -z "$denied" ]'
 r "sudo journalctl --since '$since' -o cat --no-pager -u linuxhello-agent -u linuxhello-ctap -u $U | tail -15" | sed 's/^/INFO log: /'
 
 log "put the VM back"
-r 'rm -f ~/.local/share/applications/lh664-forge.desktop; XDG_RUNTIME_DIR=/run/user/1000 kbuildsycoca6 >/dev/null 2>&1' || true
+r "rm -f ~/.local/share/applications/lh664-forge.desktop; XDG_RUNTIME_DIR=/run/user/1000 $sycoca >/dev/null 2>&1" || true
 r 'sudo bash -s' <<'REMOTE' || true
 systemctl stop 'linuxhello-prompt@*' linuxhello-ctap linuxhello-agent linuxhello-tpm-provider
 apparmor_parser -R /etc/apparmor.d/linuxhello-prompt; apparmor_parser -R /etc/apparmor.d/linuxhello-ctap
