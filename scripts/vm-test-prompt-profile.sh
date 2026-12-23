@@ -10,8 +10,8 @@
 # Set LH_VM_NAME, LH_VM_RELEASE and LH_VM_SSH_PORT for the desktop VM as scripts/vm.sh says, and run
 # this script directly: `make` points at the VM without a desktop.
 #
-# Needs the desktop VM of this machine's release (scripts/vm-desktop.sh), because the program is
-# built here against this machine's Qt, and what plasma/ needs to build. $LH_PROMPT_TREE is the
+# Needs a desktop VM (scripts/vm-desktop.sh), Ubuntu 24.04 or 26.04. The program is built here, or in
+# the VM when that runs another release (scripts/vm-build.sh). $LH_PROMPT_TREE is the
 # linux-hello tree to test (default: $CLONE_DIR). A stand-in for the Agent answers the window's
 # calls: the real Agent does not start it yet (linux-hello#649), so what the Agent itself refuses is
 # not tested here. The script changes only the VM, and puts back what it replaced.
@@ -26,14 +26,14 @@ mkdir -p "$out"
 bash "$vm" status | grep -q '^running' || die "the VM is not running: scripts/vm.sh up"
 [[ -f "$tree/security/apparmor/linuxhello-prompt" ]] || die "$tree has no prompt profile: set LH_PROMPT_TREE"
 r() { bash "$vm" ssh "$@"; }
+source "$(dirname "$0")/vm-build.sh"
 fail=0
 check() { if eval "$2" >/dev/null 2>&1; then echo "PASS $1"; else echo "FAIL $1"; fail=$((fail + 1)); fi; }
 
 log "building the window and its plugin"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
-(cd "$tree/plasma" && env -u CARGO_TARGET_DIR cargo build --release -q -p linuxhello-prompt && env -u CARGO_TARGET_DIR bash linuxhello-plasma/build-plugin.sh >/dev/null)
-cp "$tree/plasma/target/release/linuxhello-prompt" "$tree"/plasma/linuxhello-prompt/qml/*.qml "$work/"
-cp -r "$tree/plasma/target/release/qml" "$work/qml"
+vm_build "$tree" "$work"
+cp "$work/bin/linuxhello-prompt" "$tree"/plasma/linuxhello-prompt/qml/*.qml "$work/"
 cp "$tree/security/apparmor/linuxhello-prompt" "$work/profile"
 cp "$tree/security/systemd/linuxhello-prompt@.service" "$work/"
 # A library that leaves a file behind when a program loads it.
@@ -88,7 +88,7 @@ try: subprocess.run(["/usr/libexec/linuxhello/linuxhello-prompt"], env=env, capt
 except subprocess.TimeoutExpired: pass
 print("preloaded" if os.path.exists("/tmp/lh648-loaded") else "not-preloaded")
 PY
-printf 'for (const w of workspace.windowList()) if (w.caption === "Linux Hello") w.closeWindow();\n' > "$work/close.js"
+printf '// Plasma 6 calls it windowList, Plasma 5 clientList.\nfor (const w of (workspace.windowList || workspace.clientList).call(workspace)) if (w.caption === "Linux Hello") w.closeWindow();\n' > "$work/close.js"
 
 log "installing it in the VM, with a stand-in for the Agent"
 tar -C "$work" -cz . | r 'rm -rf /tmp/lh648; mkdir -p /tmp/lh648 && tar -C /tmp/lh648 -xz && chmod -R a+rX /tmp/lh648'
@@ -114,7 +114,8 @@ REMOTE
 if ! r 'pgrep -u lh -x kwin_wayland' >/dev/null; then
   log "a Plasma session for lh"
   r 'bash -s' <<'REMOTE'
-ex=$(grep -E '^Exec=' /usr/share/wayland-sessions/plasma.desktop | cut -d= -f2-)
+# Ubuntu 24.04 names the Wayland session of Plasma 5 plasmawayland.
+ex=$(cat /usr/share/wayland-sessions/plasma{,wayland}.desktop 2>/dev/null | grep -m1 -E '^Exec=' | cut -d= -f2-)
 sudo cp /etc/greetd/config.toml /etc/greetd/config.toml.lh648
 printf '\n[initial_session]\ncommand = "env XDG_SESSION_TYPE=wayland XDG_SESSION_DESKTOP=KDE XDG_CURRENT_DESKTOP=KDE %s"\nuser = "lh"\n' "$ex" | sudo tee -a /etc/greetd/config.toml >/dev/null
 sudo systemd-run --quiet --collect --unit=lh648-login sh -c "systemctl stop greetd; loginctl terminate-user lh; sleep 20; rm -f /run/greetd.run; systemctl restart greetd"
@@ -147,8 +148,8 @@ check "it_cannot_be_traced" '! grep -q "^traced" <<<"$got"'
 check "the_library_loads_into_another_program" 'grep -q "^control True" <<<"$got"'
 check "a_library_cannot_be_loaded_into_it" 'grep -q "^not-preloaded" <<<"$got"'
 check "the_person_cannot_start_the_unit" '! r systemctl --no-ask-password start linuxhello-prompt@1000.service'
-r 'export XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus; n=$(busctl --user call org.kde.KWin /Scripting org.kde.kwin.Scripting loadScript s /tmp/lh648/close.js | cut -d" " -f2); busctl --user call org.kde.KWin /Scripting/Script$n org.kde.kwin.Script run' >/dev/null || true
-sleep 2
+r 'export XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus; n=$(busctl --user call org.kde.KWin /Scripting org.kde.kwin.Scripting loadScript s /tmp/lh648/close.js | cut -d" " -f2); for p in /Scripting/Script$n /$n; do busctl --user call org.kde.KWin $p org.kde.kwin.Script run 2>/dev/null && break; done' >/dev/null || true
+sleep 2 # the script is /Scripting/Script<n> in Plasma 6 and /<n> in Plasma 5
 check "a_program_that_closes_the_window_only_refuses" 'agent_log | grep -q "^refused 7$" && ! agent_log | grep -Eq "^(announced|pin)"'
 
 log "the person answers"

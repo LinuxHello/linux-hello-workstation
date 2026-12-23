@@ -5,6 +5,7 @@
 #   <root>/linux-hello-vm                Ubuntu 24.04
 #   <root>/linux-hello-vm-2604           Ubuntu 26.04
 #   <root>/linux-hello-vm-2604-desktop   Ubuntu 26.04 with Plasma
+#   <root>/linux-hello-vm-desktop        Ubuntu 24.04 with Plasma
 #
 # The root is, in this order: $LH_VM_ROOT from the environment; LH_VM_ROOT in the configuration
 # file ${LH_VM_CONF:-${XDG_CONFIG_HOME:-~/.config}/linux-hello/vm.env}; ~/.local/share. The VMs
@@ -45,7 +46,7 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   case "${1:-}" in
     root) lh_vm_root ;;
     conf) lh_vm_conf_file ;;
-    *) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; [[ -z "${1:-}" ]] ;;
+    *) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; [[ -z "${1:-}" ]] ;;
   esac
 else
   LH_VM_ROOT="$(lh_vm_root)" || exit 1
