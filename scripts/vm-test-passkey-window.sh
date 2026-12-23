@@ -24,6 +24,7 @@ source "$(dirname "$0")/../common.sh"
 source "$(dirname "$0")/vm-config.sh"
 : "${LH_VM_DIR:=$LH_VM_ROOT/${LH_VM_NAME:-linux-hello-vm}}"
 vm="$(dirname "$0")/vm.sh"
+scripts="$(cd "$(dirname "$0")" && pwd)"
 out="${1:-passkey-shots}"
 tree="${LH_TREE:-${CLONE_DIR:-$(dirname "$0")/../../linux-hello}}"
 mkdir -p "$out"
@@ -190,7 +191,7 @@ log "how long a sign-in takes, without the person's time (linux-hello#210)"
 # Measured 2026-12-23 with linux-hello#694: a median of 0.75 s on Ubuntu 26.04 and 0.90 s on 24.04. Before it, when the
 # window loaded OpenGL, 1.0 s and 1.15 s; before linux-hello#688, 2.0 s and 2.2 s.
 check_time() {
-  python3 "$(dirname "$0")/vm-passkey-budget.py" "$LH_VM_DIR/monitor.sock" 10 "${LH_SIGN_IN_LIMIT_MS:-1100}" -- bash "$vm" ssh > "$work/times"
+  (cd "$LH_VM_DIR" && python3 "$scripts/vm-passkey-budget.py" 10 "${LH_SIGN_IN_LIMIT_MS:-1100}") > "$work/times"
 }
 check "ten_sign_ins_are_signed_and_stay_within_the_software_tpm_limit" check_time
 sed 's/^/INFO /' "$work/times"

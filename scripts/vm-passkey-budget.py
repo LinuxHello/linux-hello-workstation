@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Times passkey sign-ins in the desktop VM (LinuxHello/linux-hello#210). Called by vm-test-passkey-window.sh.
 
-    vm-passkey-budget.py MONITOR_SOCKET ROUNDS LIMIT_MS -- SSH COMMAND...
+    vm-passkey-budget.py ROUNDS LIMIT_MS        run in the VM's directory, where monitor.sock is
 
 A sign-in has two parts that the computer is answerable for: from the client's request to the first
 picture of the window, and from the Enter key to the verified answer. What lies between them is the
@@ -10,6 +10,7 @@ picture is seen from outside, through QEMU's monitor, and its time is moved to t
 Exits 1 if a round fails or the median of the sums is above LIMIT_MS (0: no limit).
 """
 import os
+import pathlib
 import socket
 import statistics
 import subprocess
@@ -17,8 +18,10 @@ import sys
 import tempfile
 import time
 
-monitor_path, rounds, limit = sys.argv[1], int(sys.argv[2]), float(sys.argv[3])
-ssh = sys.argv[5:]
+rounds, limit = int(sys.argv[1]), float(sys.argv[2])
+# Neither is an argument, so nobody can name another command or socket.
+ssh = ["bash", str(pathlib.Path(__file__).resolve().with_name("vm.sh")), "ssh"]
+MONITOR = "monitor.sock"
 
 # Runs in the VM as root: prints the time of every press of Enter, on any keyboard.
 WATCH_ENTER = r'''
@@ -42,10 +45,10 @@ def remote(program, sudo=False):
 
 
 class Monitor:
-    def __init__(self, path):
+    def __init__(self):
         self.socket = socket.socket(socket.AF_UNIX)
         self.socket.settimeout(10)
-        self.socket.connect(path)
+        self.socket.connect(MONITOR)
         self.until_prompt()
 
     def until_prompt(self):
@@ -84,7 +87,7 @@ def clock_offset(clock):
     return best[1], best[0]
 
 
-monitor = Monitor(monitor_path)
+monitor = Monitor()
 enter, clock = remote(WATCH_ENTER, sudo=True), remote(CLOCK)
 assert enter.stdout.readline().strip() == "ready"
 failed, shown, signed = 0, [], []
