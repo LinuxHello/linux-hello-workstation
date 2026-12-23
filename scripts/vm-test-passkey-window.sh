@@ -61,6 +61,21 @@ try:
         data = made.auth_data.credential_data
         pickle.dump((data.credential_id, dict(data.public_key)), open(kept, "wb"))
         print("made", "uv" if made.auth_data.is_user_verified() else "no-uv")
+    elif sys.argv[1] in ("alice", "bob"):  # a resident passkey for this account at a website of its own
+        name = sys.argv[1]
+        made = key.make_credential(os.urandom(32), {"id": "two.example", "name": "two"},
+                                   {"id": name.encode(), "name": name + "@two.example", "displayName": name.title()},
+                                   [{"type": "public-key", "alg": -7}], options={"uv": True, "rk": True})
+        data = made.auth_data.credential_data
+        pickle.dump(dict(data.public_key), open("/tmp/lh649-" + name, "wb"))
+        print("made", name)
+    elif sys.argv[1] == "any":  # names no passkey
+        from fido2.cose import CoseKey
+        digest = os.urandom(32)
+        got = key.get_assertion("two.example", digest, options={"uv": True})
+        name = got.user["id"].decode()
+        got.verify(digest, CoseKey.parse(pickle.load(open("/tmp/lh649-" + name, "rb"))))
+        print("signed", name)
     else:
         from fido2.cose import CoseKey
         credential, public = pickle.load(open(kept, "rb"))
@@ -175,6 +190,21 @@ check "a_window_that_dies_refuses_the_request_at_once" '[ "$window" = active ] &
 send=keys
 ask get - 2 4 6 8 1 0 ret
 check "the_next_request_after_that_works" '[ "$window" = active ] && [ "$answer" = "signed uv" ]'
+# linux-hello#679: two accounts at one website. The newest, bob, comes first in the list.
+ask alice - 2 4 6 8 1 0 ret; sleep 1
+ask any 07-one-account 2 4 6 8 1 0 ret
+check "one_account_asks_for_no_choice" '[ "$answer" = "signed alice" ]'
+ask bob - 2 4 6 8 1 0 ret
+ask any 08-choice down ret shift shift shift shift shift shift shift shift 2 4 6 8 1 0 ret
+check "the_older_account_can_be_picked_and_signs" '[ "$window" = active ] && [ "$answer" = "signed alice" ]'
+ask any - ret shift shift shift shift shift shift shift shift 2 4 6 8 1 0 ret
+check "the_newest_account_can_be_picked_and_signs" '[ "$answer" = "signed bob" ]'
+ask any - down ret shift shift shift shift shift shift shift shift esc
+check "after_the_choice_the_person_can_still_refuse" 'grep -q "^refused" <<<"$answer"'
+pick_and_look() { keys down ret; sleep 2; bash "$vm" screenshot "$out/09-picked.png" >/dev/null; keys esc; }
+send=pick_and_look; ask any -; send=keys
+ask any - 2 4 6 8 1 0 esc
+check "a_pin_typed_before_the_choice_signs_nothing" 'grep -q "^refused" <<<"$answer"'
 r 'sudo mv /etc/polkit-1/rules.d/51-linuxhello-prompt.rules /tmp/lh649/; sudo systemctl restart polkit; sleep 1'
 ask get 05-no-window shift
 check "without_polkits_permission_there_is_no_window_and_no_signature" '[ "$window" != active ] && grep -q "^refused" <<<"$answer"'
