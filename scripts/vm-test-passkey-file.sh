@@ -84,7 +84,7 @@ check "keepassxc_opens_the_file_with_the_password" 'opens "$secret" && ! opens a
 check "the_sealed_password_is_private_to_the_agent" '[ "$(r sudo stat -c %U:%a $sealed)" = linuxhello:600 ]'
 
 list=/var/lib/linuxhello/users/1000/portable-passkeys.toml
-check "the_agent_has_the_list_of_what_is_in_the_file" 'for _ in 1 2 3 4 5; do r sudo test -s $list && break; sleep 1; done; [ "$(r sudo stat -c %U:%a $list)" = linuxhello:600 ] && r "sudo grep -qx \"passkeys = \[\]\" $list"'
+check "the_agent_has_the_list_of_what_is_in_the_file" 'for _ in 1 2 3 4 5; do r sudo test -s $list && break; sleep 1; done; [ "$(r sudo stat -c %U:%a $list)" = linuxhello:600 ] && r "sudo grep -Eqx \"passkeys? = \[\]\" $list"'
 
 log "a second time"
 before=$(sum)
