@@ -134,6 +134,8 @@ PY
 U=linuxhello-prompt@1000.service
 since=$(r 'date "+%F %T"')
 keys shift # a screen that went dark for being idle is on again
+# Plasma locks a session that was idle, and a locked session has no virtual key (ADR-0025).
+r 'sudo loginctl unlock-sessions; for _ in $(seq 20); do pgrep -u lh -f kscreenlocker_greet >/dev/null || break; sleep 0.5; done; sleep 1'
 
 # Sends a request, waits for the window, takes a screenshot unless its name is -, types the keys, and leaves the client's line in $answer and
 # whether the window ran in $window.
@@ -185,10 +187,10 @@ check "the_next_request_after_that_works" '[ "$window" = active ] && [ "$answer"
 
 log "how long a sign-in takes, without the person's time (linux-hello#210)"
 # A software TPM: this finds a regression and says nothing about the 700 ms budget on a hardware TPM.
-# Measured 2026-12-23: a median of 2.0 s on Ubuntu 26.04 and 2.2 s on 24.04, most of it in 27 TPM
-# commands (linux-hello#688). Lower the limit when that number falls.
+# Measured 2026-12-23 with linux-hello#688: a median of 1.2 s on Ubuntu 26.04 and 1.4 s on 24.04. Before it, with six
+# TPM commands more and the storage key always loaded, 2.0 s on 26.04 and 2.2 s on 24.04.
 check_time() {
-  python3 "$(dirname "$0")/vm-passkey-budget.py" "$LH_VM_DIR/monitor.sock" 10 "${LH_SIGN_IN_LIMIT_MS:-3000}" -- bash "$vm" ssh > "$work/times"
+  python3 "$(dirname "$0")/vm-passkey-budget.py" "$LH_VM_DIR/monitor.sock" 10 "${LH_SIGN_IN_LIMIT_MS:-1900}" -- bash "$vm" ssh > "$work/times"
 }
 check "ten_sign_ins_are_signed_and_stay_within_the_software_tpm_limit" check_time
 sed 's/^/INFO /' "$work/times"
