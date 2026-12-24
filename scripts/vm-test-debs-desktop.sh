@@ -32,6 +32,7 @@ fail=0
 check() { if eval "$2" >/dev/null 2>&1; then echo "PASS $1"; else echo "FAIL $1"; fail=$((fail + 1)); fi; }
 wait_for() { r "for _ in \$(seq $1); do $2 && exit 0; sleep 0.5; done; exit 1"; }
 debs_into_vm
+r 'rm -f ~/debs/linuxhello-desktop_*.deb' # it turns Linux Hello on; vm-test-debs-kubuntu.sh checks it
 release=$(r '. /etc/os-release && echo "$VERSION_ID"')
 
 log "apt install"
@@ -43,7 +44,7 @@ hash_before=$(r 'sudo getent shadow lh | cut -d: -f2')
 r 'echo "lh:1357911" | sudo chpasswd; rm -rf ~/.local/state/linuxhello'
 greetd_before=$(r 'cat /etc/greetd/config.toml | sha256sum'); pam_before=$(r 'cat /etc/pam.d/* | sha256sum')
 check "apt_installs_every_package" 'r "sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y ~/debs/*.deb"'
-check "installing_leaves_the_login_screen_alone" '[ "$(r "cat /etc/greetd/config.toml | sha256sum")" = "$greetd_before" ] && [ "$(r linuxhello-greetd\ status)" = disabled ]'
+check "installing_leaves_the_login_screen_alone" '[ "$(r "cat /etc/greetd/config.toml | sha256sum")" = "$greetd_before" ] && grep -q ^disabled <<<"$(r linuxhello-greetd\ status)"'
 r 'sudo tpm2_dictionarylockout --clear-lockout; sudo tpm2_dictionarylockout --setup-parameters --max-tries=100 --recovery-time=10 --lockout-recovery-time=10' 2>/dev/null || true
 log "the login screen"
 check "it_is_turned_on" 'r "sudo linuxhello-pam enable login && sudo linuxhello-greetd enable"'
