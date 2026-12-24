@@ -21,7 +21,7 @@ fail=0
 check() { if eval "$2" >/dev/null 2>&1; then echo "PASS $1"; else echo "FAIL $1"; fail=$((fail + 1)); fi; }
 
 debs_into_vm
-r 'rm -f ~/debs/linuxhello-settings_*.deb'
+r 'rm -f ~/debs/linuxhello-settings_*.deb ~/debs/linuxhello-desktop_*.deb'
 
 log "apt install"
 # The files that are there now: greetd, which the login screen needs, brings one of its own and keeps it.

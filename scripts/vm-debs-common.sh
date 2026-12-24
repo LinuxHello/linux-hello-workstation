@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # What the checks of Linux Hello's Debian packages share: the packages are built and copied to ~/debs in
-# the VM. Sourced by vm-test-debs.sh and vm-test-debs-desktop.sh after they set $tree and r().
+# the VM. Sourced by vm-test-debs.sh and vm-test-debs-desktop.sh after they set $tree and r(), and by the
+# checks that need a computer like Kubuntu, with SDDM, which also set $vm and $out.
 # shellcheck disable=SC2154 # both come from the script that sources this
 
 # Builds with `make debs` of $tree: here when the VM runs this machine's release and this machine has
@@ -32,4 +33,31 @@ debs_into_vm() {
      mkdir -p ~/lh-build/target ~/lh-build/plasma/target; ln -s ~/lh-build/target target; ln -s ~/lh-build/plasma/target plasma/target
      make -s debs > ~/debs.log 2>&1 || { tail -n 20 ~/debs.log; exit 1; }; cp dist/deb/*.deb ~/debs/' || die "the build in the VM failed"
   fi
+}
+
+apt='sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300'
+
+# Restarts the VM, waits until it is up, and takes a screenshot of that name.
+restart() {
+  local before now
+  before=$(r 'cat /proc/sys/kernel/random/boot_id')
+  r 'sudo systemctl reboot' >/dev/null 2>&1 || true
+  for _ in $(seq 60); do
+    sleep 2; now=$(timeout 8 bash "$vm" ssh 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null || true)
+    if [[ -n "$now" && "$now" != "$before" ]]; then break; fi
+  done
+  [[ -n "$now" && "$now" != "$before" ]] || die "the VM did not come back after a restart"
+  r 'systemctl is-system-running --wait >/dev/null 2>&1; sleep 6' || true
+  bash "$vm" screenshot "$out/$1.png" >/dev/null
+}
+
+# Turns the desktop VM into a computer like Kubuntu: SDDM shows the login screen, and the person lh has the
+# account password 1357911. scripts/vm-desktop.sh leaves greetd there, disabled, and lh without a password;
+# greetd_instead_of_sddm brings that back and removes Linux Hello's packages.
+sddm_instead_of_greetd() {
+  hash_before=$(r 'sudo getent shadow lh | cut -d: -f2')
+  r "$apt purge -y greetd >/dev/null 2>&1; sudo rm -rf /etc/greetd; $apt update -q >/dev/null 2>&1; $apt install -y -q sddm xserver-xorg >/dev/null 2>&1; echo 'lh:1357911' | sudo chpasswd; rm -rf ~/.local/state/linuxhello"
+}
+greetd_instead_of_sddm() {
+  r "$apt purge -y 'linuxhello*' libpam-linuxhello sddm >/dev/null 2>&1; sudo rm -f /etc/X11/default-display-manager /etc/sddm.conf.d/lh748.conf; $apt install -y greetd >/dev/null 2>&1; sudo systemctl disable --now greetd >/dev/null 2>&1; sudo usermod -p '$hash_before' lh; rm -rf ~/debs ~/lh-src ~/lh.bundle ~/debs.log ~/.local/state/linuxhello" || true
 }
