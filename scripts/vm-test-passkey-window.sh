@@ -35,13 +35,9 @@ source "$(dirname "$0")/vm-build.sh"
 fail=0
 check() { if eval "$2" >/dev/null 2>&1; then echo "PASS $1"; else echo "FAIL $1"; fail=$((fail + 1)); fi; }
 
-log "building Linux Hello"
-work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
-vm_build "$tree" "$work" linuxhello-agent linuxhello-ctap linuxhello-tpm-provider linuxhello-ctl linuxhello-kpxc-bridge
-mkdir "$work/prompt"
-cp "$tree"/plasma/linuxhello-prompt/qml/*.qml "$work/prompt/"
-cp -r "$tree/security" "$work/security"
-cp "$(dirname "$0")/vm-forge-input.py" "$work/forge.py"
+source "$scripts/vm-passkey-common.sh"
+passkey_build
+cp "$scripts/vm-forge-input.py" "$work/forge.py"
 cat > "$work/client.py" <<'PY'
 # One request to the virtual key, as a browser sends it: client.py info | make | get | time (get, and
 # when it started and ended). Prints one line.
@@ -94,65 +90,11 @@ except StopIteration:
     print("no key")
 PY
 
-log "installing it in the VM"
-tar -C "$work" -cz . | r 'rm -rf /tmp/lh649; mkdir -p /tmp/lh649 && tar -C /tmp/lh649 -xz && chmod -R a+rX /tmp/lh649'
-r 'sudo bash -s' <<'REMOTE'
-set -euo pipefail
-cd /tmp/lh649
-python3 -c 'import fido2' 2>/dev/null || { apt-get update -q >/dev/null; DEBIAN_FRONTEND=noninteractive apt-get install -y -q python3-fido2 >/dev/null; }
-systemctl stop 'linuxhello-prompt@*' linuxhello-ctap linuxhello-agent linuxhello-tpm-provider 2>/dev/null || true
-systemd-sysusers "$PWD/security/systemd/linuxhello.sysusers" # Ubuntu 24.04 wants the whole path
-install -d /usr/libexec/linuxhello /usr/share/linuxhello/prompt /usr/lib/linuxhello
-install -m 755 bin/linuxhello-{agent,ctap,tpm-provider,prompt,kpxc-bridge} /usr/libexec/linuxhello/
-command -v keepassxc-cli >/dev/null || { apt-get update -q >/dev/null; DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends keepassxc >/dev/null 2>&1; }
-install -m 755 bin/linuxhello-ctl /usr/bin/
-install -m 644 prompt/*.qml /usr/share/linuxhello/prompt/
-rm -rf /usr/lib/linuxhello/qml; cp -r qml /usr/lib/linuxhello/; chmod -R a+rX /usr/lib/linuxhello
-install -m 644 security/dbus/*.conf /usr/share/dbus-1/system.d/
-install -m 644 security/dbus/*.service /usr/share/dbus-1/system-services/
-install -m 644 security/polkit/*.rules /etc/polkit-1/rules.d/
-# Ubuntu 24.04's polkit cannot name the caller's unit; it has rules of its own (linux-hello#666).
-if [ "$(. /etc/os-release && echo "$ID $VERSION_ID")" = "ubuntu 24.04" ]; then install -m 644 security/polkit/ubuntu-24.04/*.rules /etc/polkit-1/rules.d/; fi
-install -m 644 security/polkit/*.policy /usr/share/polkit-1/actions/
-install -m 644 security/udev/*.rules /etc/udev/rules.d/
-install -m 644 security/systemd/linuxhello-{agent,ctap,tpm-provider}.service security/systemd/linuxhello-prompt@.service security/systemd/linuxhello-kpxc-bridge@.* /usr/lib/systemd/system/
-install -m 644 security/apparmor/linuxhello-{agent,ctap,tpm-provider,prompt,kpxc-bridge} /etc/apparmor.d/
-apparmor_parser -r -K /etc/apparmor.d/linuxhello-{agent,ctap,tpm-provider,prompt,kpxc-bridge}
-modprobe uhid; udevadm control --reload; udevadm trigger --subsystem-match=misc --action=add; udevadm settle
-systemctl reload dbus; systemctl restart polkit; systemctl daemon-reload; systemctl reset-failed
-# A throwaway software TPM that allows many wrong tries, and no PIN from an earlier run.
-tpm2_dictionarylockout --clear-lockout; tpm2_dictionarylockout --setup-parameters --max-tries=100 --recovery-time=10 --lockout-recovery-time=10
-rm -rf /var/lib/linuxhello/users /var/lib/linuxhello/pinlock.toml /tmp/lh649-credential /home/lh/.local/share/linuxhello /etc/linuxhello/policy.d/90-lh711.toml
-systemctl start linuxhello-tpm-provider; sleep 2
-systemctl start linuxhello-agent; sleep 1; systemctl start linuxhello-ctap
-REMOTE
-
-if ! r 'pgrep -u lh -x kwin_wayland' >/dev/null; then
-  log "a Plasma session for lh"
-  r 'bash -s' <<'REMOTE'
-# Ubuntu 24.04 names the Wayland session of Plasma 5 plasmawayland.
-ex=$(cat /usr/share/wayland-sessions/plasma{,wayland}.desktop 2>/dev/null | grep -m1 -E '^Exec=' | cut -d= -f2-)
-[ -f /etc/greetd/config.toml.lh649 ] || sudo cp /etc/greetd/config.toml /etc/greetd/config.toml.lh649
-printf '\n[initial_session]\ncommand = "env XDG_SESSION_TYPE=wayland XDG_SESSION_DESKTOP=KDE XDG_CURRENT_DESKTOP=KDE %s"\nuser = "lh"\n' "$ex" | sudo tee -a /etc/greetd/config.toml >/dev/null
-sudo systemd-run --quiet --collect --unit=lh649-login sh -c "systemctl stop greetd; loginctl terminate-user lh; sleep 8; rm -f /run/greetd.run; systemctl restart greetd"
-REMOTE
-  for _ in $(seq 30); do sleep 2; r 'pgrep -u lh -x plasmashell' >/dev/null 2>&1 && break; done
-  r 'pgrep -u lh -x kwin_wayland' >/dev/null || die "no Plasma session"
-  sleep 5
-fi
-keys() {
-  python3 - "$LH_VM_DIR/monitor.sock" "$@" <<'PY'
-import socket, sys, time
-s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); time.sleep(0.2); s.recv(4096)
-for key in sys.argv[2:]: s.sendall(f"sendkey {key}\n".encode()); time.sleep(0.15)
-time.sleep(0.5)
-PY
-}
+passkey_install
+passkey_session
 U=linuxhello-prompt@1000.service
 since=$(r 'date "+%F %T"')
-keys shift # a screen that went dark for being idle is on again
-# Plasma locks a session that was idle, and a locked session has no virtual key (ADR-0025).
-r 'sudo loginctl unlock-sessions; for _ in $(seq 20); do pgrep -u lh -f kscreenlocker_greet >/dev/null || break; sleep 0.5; done; sleep 1'
+passkey_wake
 
 # Sends a request, waits for the window, takes a screenshot unless its name is -, types the keys, and leaves the client's line in $answer and
 # whether the window ran in $window.
@@ -201,6 +143,16 @@ check "a_window_that_dies_refuses_the_request_at_once" '[ "$window" = active ] &
 send=keys
 ask get - 2 4 6 8 1 0 ret
 check "the_next_request_after_that_works" '[ "$window" = active ] && [ "$answer" = "signed uv" ]'
+# linux-hello#735: another program opens a window just after this one, as Chromium does, and the desktop
+# gives it the keyboard. The PIN must reach the passkey window all the same.
+with_a_newcomer() {
+  r 'export XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus; systemd-run --user --quiet --collect --unit=lh735-newcomer -E WAYLAND_DISPLAY=wayland-0 -E QT_QPA_PLATFORM=wayland konsole --nofork; sleep 3; systemctl --user is-active --quiet lh735-newcomer' || return 0
+  bash "$vm" screenshot "$out/13-newcomer.png" >/dev/null
+  keys "$@"
+  r 'XDG_RUNTIME_DIR=/run/user/1000 systemctl --user stop lh735-newcomer'
+}
+send=with_a_newcomer; ask get - 2 4 6 8 1 0 ret; send=keys
+check "a_window_that_opens_later_does_not_get_the_pin" '[ "$window" = active ] && [ "$answer" = "signed uv" ]'
 # linux-hello#679: two accounts at one website. The newest, bob, comes first in the list.
 ask alice - 2 4 6 8 1 0 ret; sleep 1
 ask any 07-one-account 2 4 6 8 1 0 ret
@@ -250,6 +202,7 @@ send=forged
 # only one of the files that name a program.
 r 'cp "$(readlink -f /usr/bin/python3)" /tmp/lh649/forge-python'
 sycoca=$(r 'command -v kbuildsycoca6 || command -v kbuildsycoca5')  # Plasma 6 or Plasma 5
+log "put the VM back"
 r "rm -f ~/.local/share/applications/lh664-forge.desktop; XDG_RUNTIME_DIR=/run/user/1000 $sycoca >/dev/null 2>&1; sleep 1"
 route=fake; forged 42; echo "INFO fake input, not declared: $said"
 check "fake_input_is_not_offered_to_an_undeclared_program" '[ "$said" = "not offered" ]'
@@ -314,15 +267,6 @@ r "sudo journalctl --since '$since' -o cat --no-pager -u linuxhello-agent -u lin
 
 log "put the VM back"
 r "rm -f ~/.local/share/applications/lh664-forge.desktop; XDG_RUNTIME_DIR=/run/user/1000 $sycoca >/dev/null 2>&1" || true
-r 'sudo bash -s' <<'REMOTE' || true
-systemctl stop 'linuxhello-prompt@*' 'linuxhello-kpxc-bridge@*' linuxhello-ctap linuxhello-agent linuxhello-tpm-provider
-rm -rf /etc/linuxhello/policy.d/90-lh711.toml /home/lh/.local/share/linuxhello
-apparmor_parser -R /etc/apparmor.d/linuxhello-prompt; apparmor_parser -R /etc/apparmor.d/linuxhello-ctap
-rm -rf /etc/apparmor.d/linuxhello-{prompt,ctap} /usr/lib/systemd/system/linuxhello-{ctap.service,prompt@.service} /usr/libexec/linuxhello/linuxhello-{ctap,prompt} /usr/share/linuxhello/prompt /usr/lib/linuxhello/qml /etc/polkit-1/rules.d/51-linuxhello-prompt.rules /etc/udev/rules.d/7[012]-linuxhello-*.rules
-rm -f /etc/linuxhello/policy.d/99-lh157.toml
-rm -rf /var/lib/linuxhello/users /var/lib/linuxhello/pinlock.toml /tmp/lh649 /tmp/lh649-*
-[ -f /etc/greetd/config.toml.lh649 ] && mv /etc/greetd/config.toml.lh649 /etc/greetd/config.toml
-udevadm control --reload; udevadm trigger --subsystem-match=misc --action=add; systemctl daemon-reload; systemctl restart polkit
-REMOTE
+passkey_put_back
 [ "$fail" -eq 0 ] && echo "ALL PASSED" || echo "$fail FAILED"
 exit "$fail"

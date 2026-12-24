@@ -42,7 +42,7 @@ vm_build() {
     || die "the VM has no Rust or no Qt 6 to build with: scripts/vm-desktop.sh"
   # What was deleted here must not stay there; the build output does, and so do the file dates.
   r 'mkdir -p ~/lh-build && cd ~/lh-build && find . -mindepth 1 -maxdepth 1 ! -name target ! -name plasma -exec rm -rf {} + && { [ ! -d plasma ] || find plasma -mindepth 1 -maxdepth 1 ! -name target -exec rm -rf {} +; }'
-  tar -C "$tree" --exclude=.git --exclude=target -cz . | r 'tar -C ~/lh-build -xz'
+  tar -C "$tree" --exclude=.git --exclude=target --exclude='*/fuzz/corpus' -cz . | r 'tar -C ~/lh-build -xz'
   vm_build_commands | r "cd ~/lh-build && bash -s -- $*" || die "the build in the VM failed"
   r "cd ~/lh-build && tar -cz ${programs[*]} plasma/target/release/qml" | tar -C "$dest" -xz
   (cd "$dest" && mv "${programs[@]}" bin/ && mv plasma/target/release/qml qml && rm -rf plasma target)
