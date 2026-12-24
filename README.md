@@ -30,6 +30,8 @@ The model and its window come from `~/.config/linux-hello/models.env` (`local/mo
 
 ## Shared memory ([ADR-0019](https://github.com/LinuxHello/linux-hello-architecture/blob/main/adr/0019-shared-agent-memory.md))
 
+**Shelved on 2026-12-24** ([linux-hello#733](https://github.com/LinuxHello/linux-hello/issues/733)): the scripts stay, but nobody extends them.
+
 A LanceDB index of the repositories, their issues and briefs, and your private notes, plus a log of what agents concluded. It returns evidence with its kind, source, date and status, never a verdict, and marks what an agent must not trust: hits that disagree (`CONFLICT`), agent-written rows nobody verified (`UNVERIFIED`), names a note cites that the repository does not contain (`NOT IN REPOSITORY`), and notes that changed since they were read.
 
 | Path | What |
