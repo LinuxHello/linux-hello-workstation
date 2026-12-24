@@ -66,7 +66,7 @@ check "apt_removes_them" 'r "sudo DEBIAN_FRONTEND=noninteractive apt-get remove 
 check "sudo_is_as_it_was_before" '[ "$(pam)" = "$before" ]'
 check "no_program_and_no_profile_is_left" 'r "[ ! -e /usr/libexec/linuxhello ] && [ -z \"\$(systemctl list-units --plain --no-legend \"linuxhello-*\")\" ] && ! sudo grep -q ^linuxhello- /sys/kernel/security/apparmor/profiles"'
 check "the_pin_is_kept_until_a_purge" 'r "sudo test -d /var/lib/linuxhello/users"'
-r 'sudo DEBIAN_FRONTEND=noninteractive apt-get purge -y linuxhello linuxhello-passkeys linuxhello-qml linuxhello-greeter libpam-linuxhello >/dev/null 2>&1' || true
+r 'sudo DEBIAN_FRONTEND=noninteractive apt-get purge -y linuxhello linuxhello-passkeys linuxhello-qml linuxhello-greeter linuxhello-setup libpam-linuxhello >/dev/null 2>&1' || true
 left=$(r 'sudo find / -xdev \( -iname "*linuxhello*" -o -iname "*LinuxHello*" \) -not -path "/home/*" -not -path "/proc/*" -not -path "/var/lib/apt/*" -not -path "/var/log/*" -not -path "/var/cache/*" 2>/dev/null' || true)
 [[ -z "$left" ]] || sed 's/^/INFO left behind: /' <<<"$left"
 check "a_purge_leaves_no_file_behind" '[ -z "$left" ]'
