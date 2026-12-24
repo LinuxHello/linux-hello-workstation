@@ -4,7 +4,7 @@
    Prints one line per window. A real user's sensor touch is not simulated here: see lhsensor."""
 import subprocess, sys, time
 mode, pin = sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 else "")
-def x(*a): return subprocess.run(["xdotool", *a], capture_output=True, text=True)
+def x(*a, stdin=None): return subprocess.run(["xdotool", *a], input=stdin, capture_output=True, text=True)
 while True:
     r = x("search", "--sync", "--name", "Linux Hello prompt")
     time.sleep(0.6)                                   # let the window map and settle
@@ -20,6 +20,7 @@ while True:
         wid = r.stdout.split()[-1] if r.stdout.split() else ""
         x("mousemove", "270", "190", "click", "1")
         if wid: x("windowfocus", wid)                 # a browser window may hold the keyboard focus (no window manager)
-        x("type", "--delay", "40", pin); x("key", "Return")
+        x("type", "--delay", "40", "--file", "-", stdin=pin)    # not as an argument: it could be read as an option
+        x("key", "Return")
     print(time.strftime("%H:%M:%S"), "prompt window seen, mode", mode, flush=True)
     time.sleep(1.5)

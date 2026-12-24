@@ -162,11 +162,12 @@ class Agent:
         self.last_verified = None                              # monotonic time of the last verification event
         self.ev = open(f"{STATE}/events.jsonl", "a")
         os.makedirs(RUN, exist_ok=True)
-        os.chmod(RUN, 0o755)
+        pw = pwd.getpwnam(PROMPT_USER)
+        os.chown(RUN, 0, pw.pw_gid)                                           # the prompt's user may enter, nobody else
+        os.chmod(RUN, 0o750)
         self.sensor = self.bind(f"{RUN}/sensor", 0o600, socket.SOCK_DGRAM)    # root only: nobody in the session can write it
         self.ctl = self.bind(f"{RUN}/ctl", 0o600, socket.SOCK_DGRAM)
         self.ps = self.bind(f"{RUN}/prompt.sock", 0o600, socket.SOCK_STREAM)   # only the prompt's user may connect
-        pw = pwd.getpwnam(PROMPT_USER)
         os.chown(f"{RUN}/prompt.sock", pw.pw_uid, pw.pw_gid)
         self.ps.listen(8)
 
