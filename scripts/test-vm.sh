@@ -18,6 +18,10 @@ rc=0; bash "$here/vm.sh" frobnicate >/dev/null 2>&1 || rc=$?
 
 out=$(bash "$here/vm.sh" status 2>&1)
 grep -q '^stopped' <<<"$out" && grep -q 'not downloaded' <<<"$out" && ok status_of_a_fresh_directory || nok status_of_a_fresh_directory "$out"
+# The VM checks ask `status | grep -q` with pipefail on, and grep leaves at the first line. A status that
+# fails on its next line then says of a VM that runs that it does not. Here the reader is gone at once.
+rc=0; (set -o pipefail; { sleep 0.3; bash "$here/vm.sh" status 2>&1; } | true) || rc=$?
+[[ $rc -eq 0 ]] && ok status_survives_a_reader_that_leaves_early || nok status_survives_a_reader_that_leaves_early "exit $rc"
 
 rc=0; out=$(bash "$here/vm.sh" up 2>&1) || rc=$?
 [[ $rc -ne 0 ]] && ok up_without_an_image_is_refused || nok up_without_an_image_is_refused "exit $rc: $out"
