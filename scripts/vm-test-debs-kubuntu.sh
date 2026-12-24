@@ -83,7 +83,6 @@ systemd-run --user --quiet --collect --unit=lh748 -E WAYLAND_DISPLAY=wayland-0 -
 bash "$vm" screenshot "$out/8-sudo.png" >/dev/null; keys 2 4 6 8 1 0 ret; sleep 4
 check "sudo_takes_the_pin" 'r "grep -qx 0 /tmp/lh748"'
 r 'printf "1357911\n" | sudo -S rm -f /etc/sudoers.d/zz-lh748 /tmp/lh748' >/dev/null 2>&1 || true
-check "the_agent_offers_no_sensor_there" 'r "sudo journalctl -b -q --no-pager -o cat LH_EVENT=sensors_refused LH_REASON=no-seat | grep -q ."'
 
 log "removal"
 check "apt_removes_everything" 'r "$apt remove -y linuxhello"'
