@@ -2,7 +2,8 @@
 """A small website for vm-test-passkey-browser.sh, in the VM only: it makes a passkey and signs in with it.
 
 It checks what a real website checks (the challenge, the origin, the website's id, that the person was
-present and verified, and the signature) and writes one JSON line per answer to the file named first.
+present and verified, and the signature) and prints one JSON line per answer. The page only ever
+shows one of the words made, signed, refused and wrong; the reason is in the line.
 The page starts by itself: /?step=make, /?step=signin (names the passkey) or /?step=any (names none).
 """
 import base64
@@ -10,7 +11,6 @@ import hashlib
 import http.server
 import json
 import os
-import sys
 
 from fido2.cose import CoseKey
 from fido2.webauthn import AttestationObject, AuthenticatorData
@@ -96,12 +96,14 @@ class Site(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         answer = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         try:
-            result = "refused: " + answer["error"] if "error" in answer else verify(answer)
+            why = answer.get("error", "")
+            word = "refused" if why else verify(answer)
         except Exception as error:  # any failure is an answer the check must see
-            result = f"wrong: {type(error).__name__}: {error}"
-        with open(sys.argv[1], "a", encoding="utf-8") as log:
-            log.write(json.dumps({"step": answer["step"], "result": result, "agent": answer["agent"]}) + "\n")
-        self.reply(result, "text/plain")
+            word, why = "wrong", f"{type(error).__name__}: {error}"
+        print(json.dumps({"step": answer["step"], "result": word, "why": why, "agent": answer["agent"]}), flush=True)
+        self.reply({"made": "made", "signed": "signed", "refused": "refused"}.get(word, "wrong"), "text/plain")
 
 
-http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Site).serve_forever()
+# Plain HTTP on purpose: it listens inside the VM only, and browsers offer passkeys on localhost without
+# HTTPS, while they refuse them behind a certificate they do not know.
+http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Site).serve_forever()  # NOSONAR python:S5332, see above

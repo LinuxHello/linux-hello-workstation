@@ -48,7 +48,7 @@ since=$(r 'date "+%F %T"')
 passkey_wake
 session='export XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus;'
 r 'printf "246810\n246810\n" | linuxhello-ctl pin set' | grep -q Done || die "no PIN was set"
-r "$session systemctl --user reset-failed 2>/dev/null; systemctl --user stop lh-site lh-browser 2>/dev/null; rm -f /tmp/lh649-answers; systemd-run --user --quiet --collect --unit=lh-site python3 /tmp/lh649/site.py /tmp/lh649-answers"
+r "$session systemctl --user reset-failed 2>/dev/null; systemctl --user stop lh-site lh-browser 2>/dev/null; rm -f /tmp/lh649-answers; systemd-run --user --quiet --collect --unit=lh-site -p StandardOutput=append:/tmp/lh649-answers python3 /tmp/lh649/site.py"
 
 # Opens the website in $browser at one step, waits for the window and four seconds more, because Chromium
 # opens a box of its own up to two seconds after it (linux-hello#735), takes a screenshot, types the keys, and
@@ -63,15 +63,17 @@ visit() { # make|signin|any, screenshot name, keys...
     chromium) run="p=\$(mktemp -d -p ~/snap/chromium/common lh-XXXX) && exec snap run chromium --user-data-dir=\$p --ozone-platform=wayland --no-first-run --no-default-browser-check --password-store=basic '$url'" ;;
     chrome) run="p=\$(mktemp -d) && exec google-chrome --user-data-dir=\$p --ozone-platform=wayland --no-first-run --no-default-browser-check --password-store=basic '$url'" ;;
   esac
-  r "$session mkdir -p ~/snap/firefox/common ~/snap/chromium/common; rm -f /tmp/lh649-answers; systemd-run --user --quiet --collect --unit=lh-browser -E WAYLAND_DISPLAY=wayland-0 -E XDG_SESSION_TYPE=wayland -E MOZ_ENABLE_WAYLAND=1 bash -c $(printf '%q' "$run")"
+  r "$session mkdir -p ~/snap/firefox/common ~/snap/chromium/common; : > /tmp/lh649-answers; systemd-run --user --quiet --collect --unit=lh-browser -E WAYLAND_DISPLAY=wayland-0 -E XDG_SESSION_TYPE=wayland -E MOZ_ENABLE_WAYLAND=1 bash -c $(printf '%q' "$run")"
   window=$(r "for _ in \$(seq 150); do systemctl is-active --quiet $U && break; [ -s /tmp/lh649-answers ] && break; sleep 0.2; done; systemctl is-active $U; sleep 4" || true)
   bash "$vm" screenshot "$out/$browser-$shot.png" >/dev/null
-  if [ -n "$keep_open" ]; then return 0; fi
-  if [ "$window" = active ]; then keys "$@"; fi
+  if [[ -n "$keep_open" ]]; then return 0; fi
+  if [[ "$window" = active ]]; then keys "$@"; fi
   # Chromium asks once more whether to use the account that the key named.
-  if [ "$step" != make ] && [ "$browser" != firefox ]; then sleep 2; bash "$vm" screenshot "$out/$browser-$shot-asks.png" >/dev/null; [ "$step" != any ] || keys ret; fi
+  if [[ "$step" != make ]] && [[ "$browser" != firefox ]]; then sleep 2; bash "$vm" screenshot "$out/$browser-$shot-asks.png" >/dev/null; [ "$step" != any ] || keys ret; fi
   answer=$(r 'for _ in $(seq 50); do [ -s /tmp/lh649-answers ] && break; sleep 0.2; done; cat /tmp/lh649-answers 2>/dev/null' | python3 -c 'import json,sys
-for line in sys.stdin: print(json.loads(line)["result"])' || true)
+for line in sys.stdin:
+    said = json.loads(line)
+    print(said["result"] + (": " + said["why"] if said["why"] else ""))' || true)
   again=$(r "if systemctl is-active --quiet $U; then echo yes; else echo no; fi" || true)
   bash "$vm" screenshot "$out/$browser-$shot-after.png" >/dev/null
   r "$session systemctl --user stop lh-browser 2>/dev/null; rm -rf ~/snap/firefox/common/lh-* ~/snap/chromium/common/lh-*; sudo systemctl stop $U" || true
@@ -121,12 +123,12 @@ done
 check "keepassxc_finds_them_in_the_file" 'r "echo long pass phrase | keepassxc-cli ls -q .local/share/linuxhello/passkeys.kdbx" | grep -q localhost'
 
 denied=$(r "sudo journalctl --since '$since' -o cat --no-pager | grep 'apparmor=\"DENIED\"' | grep linuxhello" || true)
-[ -z "$denied" ] || sed -E 's/.*(apparmor="DENIED")/INFO \1/; s/ pid=.* label=/ label=/' <<<"$denied" | sort | uniq -c | head
+[[ -z "$denied" ]] || sed -E 's/.*(apparmor="DENIED")/INFO \1/; s/ pid=.* label=/ label=/' <<<"$denied" | sort | uniq -c | head
 check "no_profile_of_linux_hello_denies_anything" '[ -z "$denied" ]'
 r "sudo journalctl --since '$since' -o cat --no-pager -u linuxhello-agent -u linuxhello-ctap -u $U | tail -20" | sed 's/^/INFO log: /'
 
 log "put the VM back"
 r "$session systemctl --user stop lh-site lh-browser 2>/dev/null; rm -f /tmp/lh649-answers" || true
-[ -n "${LH_KEEP:-}" ] || passkey_put_back
-[ "$fail" -eq 0 ] && echo "ALL PASSED" || echo "$fail FAILED"
+[[ -n "${LH_KEEP:-}" ]] || passkey_put_back
+[[ "$fail" -eq 0 ]] && echo "ALL PASSED" || echo "$fail FAILED"
 exit "$fail"
