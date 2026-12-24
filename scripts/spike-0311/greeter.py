@@ -10,7 +10,8 @@ start_session, cancel_session. It starts no program itself; greetd starts the ch
 For a run without a person, LH_SPIKE_ANSWERS holds the answers to type, separated by "|", and
 LH_SPIKE_DELAY the seconds to wait before each (so a screenshot can show the question); with
 LH_SPIKE_START set it then starts the desktop named LH_SPIKE_DESKTOP (the first one otherwise). The log of
-every message goes to standard error and to /tmp/lh-spike-greeter.log.
+every message goes to standard error, and to the file LH_SPIKE_LOG names if it is set. Put that file in
+a directory only the greeter's user can write to, never in /tmp.
 """
 import json
 import os
@@ -25,12 +26,14 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 
 
-LOG_FILE = "/tmp/lh-spike-greeter.log"
+LOG_FILE = os.environ.get("LH_SPIKE_LOG")
 
 
 def log(*parts):
-    """To standard error (cage's console) and to a file the test reads."""
+    """To standard error (cage's console) and to the file the test reads, if there is one."""
     print("lh-spike-greeter:", *parts, file=sys.stderr, flush=True)
+    if not LOG_FILE:
+        return
     try:
         with open(LOG_FILE, "a", encoding="utf-8") as f:
             print("lh-spike-greeter:", *parts, file=f)

@@ -12,13 +12,15 @@
 # scripts/vm-test-pam-sudo.sh first (it installs and sets lhpam's PIN 246810), then in the VM
 # scripts/prototype/install.sh --no-build --console. With LH_SPIKE_TPM_CLEAR=yes it also clears
 # the VM's software TPM to show the tpm-cleared condition, and sets lhpam's PIN again afterwards.
-# It changes only the VM: greetd's configuration, and greetd is stopped at the end.
+# It changes only the VM: it installs Weston, sets greetd's configuration, and stops greetd at the end.
 set -euo pipefail
 source "$(dirname "$0")/../common.sh"
 vm="$(dirname "$0")/vm.sh"
 here="$(dirname "$0")/spike-0311"
 out="${1:-greeter-shots}"
 mkdir -p "$out"
+# The greeter writes its log here; only its own user can, so nobody else can plant a file in its place.
+logdir=/var/lib/lh-spike-greeter
 bash "$vm" status | grep -q '^running' || die "the VM is not running: scripts/vm.sh up"
 
 for f in greeter.py greeter.qml; do
@@ -35,14 +37,15 @@ run() {
 set -e
 sudo loginctl terminate-user lhpam 2>/dev/null || true
 sudo systemctl stop greetd 2>/dev/null || true
-sudo rm -f /var/lib/linuxhello/pinlock.toml /tmp/lh-spike-greeter.log
+sudo rm -f /var/lib/linuxhello/pinlock.toml $logdir/greeter.log
+sudo install -d -o _greetd -g root -m 0750 $logdir
 sudo systemctl restart linuxhello-agent
 $before
 sudo tee /etc/greetd/config.toml >/dev/null <<TOML
 [terminal]
 vt = 1
 [default_session]
-command = "env QT_QPA_PLATFORM=wayland LH_SPIKE_USER=lhpam LH_SPIKE_ANSWERS=$answers LH_SPIKE_DELAY=12 LH_SPIKE_START=$start LH_SPIKE_DESKTOP=$desktop cage -s -- python3 /usr/local/share/lh-spike/greeter.py"
+command = "env QT_QPA_PLATFORM=wayland LH_SPIKE_LOG=$logdir/greeter.log LH_SPIKE_USER=lhpam LH_SPIKE_ANSWERS=$answers LH_SPIKE_DELAY=12 LH_SPIKE_START=$start LH_SPIKE_DESKTOP=$desktop cage -s -- python3 /usr/local/share/lh-spike/greeter.py"
 user = "_greetd"
 TOML
 sudo systemctl stop getty@tty1 2>/dev/null || true
@@ -50,7 +53,9 @@ sudo systemctl reset-failed greetd 2>/dev/null || true
 sudo systemctl start greetd
 REMOTE
 }
-greeter_log() { bash "$vm" ssh "cat /tmp/lh-spike-greeter.log 2>/dev/null"; }
+greeter_log() { bash "$vm" ssh "sudo cat $logdir/greeter.log 2>/dev/null"; }
+
+bash "$vm" ssh 'command -v weston >/dev/null || { sudo apt-get update -q >/dev/null; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q weston >/dev/null; }'
 
 log "right PIN, then Plasma"
 run 246810 yes Plasma ""

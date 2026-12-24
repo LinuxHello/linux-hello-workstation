@@ -31,7 +31,8 @@ need=""; for p in fido2-tools xdotool python3-tk gdb x11-utils xinput apparmor-u
 [ -n "$need" ] && { info "installing:$need"; apt-get update -qq >/dev/null 2>&1; apt-get install -y -qq $need >/dev/null 2>&1; }
 if [ ! -x $PY ]; then sudo -u lh python3 -m venv /home/lh/pw && sudo -u lh /home/lh/pw/bin/pip install -q playwright fido2; fi
 $PY -c "import fido2" 2>/dev/null || sudo -u lh /home/lh/pw/bin/pip install -q fido2
-if [ -z "$LH_UVUP_QUICK" ] && [ ! -d /opt/pw-browsers/firefox-1555 ]; then
+# Playwright starts only the browser builds of its own version; it downloads what is missing and no more.
+if [[ -z "$LH_UVUP_QUICK" ]]; then
   /home/lh/pw/bin/playwright install-deps chromium firefox >/dev/null 2>&1
   PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers /home/lh/pw/bin/playwright install chromium firefox >/dev/null 2>&1; chmod -R a+rX /opt/pw-browsers
 fi
@@ -52,7 +53,7 @@ daemon() {   # daemon MODE [VAR=value ...]
   pkill -f "[l]hctap2.py" 2>/dev/null; pkill -f "[l]h-prompt-stub" 2>/dev/null; person none; sleep 1; rm -rf /var/lib/lhctap2; mkdir -p /var/lib/lhctap2; tpm2_dictionarylockout --clear-lockout >/dev/null 2>&1
   ( cd $H && env -i PATH=/usr/bin:/bin LH_PIN=123456 LH_MODE=$m LH_GESTURE_TIMEOUT=${LH_GESTURE_TIMEOUT:-6} "LH_PROMPT_LABEL=${LABEL-lh-prompt-stub (enforce)}" "$@" nohup python3 lhctap2.py > /var/lib/lhctap2/daemon.log 2>&1 & )
   for _ in $(seq 40); do fido2-token -L 2>/dev/null | grep -qi "product=0xf1d0" && break; sleep 0.5; done
-  chmod 666 /dev/hidraw* 2>/dev/null; sleep 0.5; mark
+  chown lh /dev/hidraw* 2>/dev/null; sleep 0.5; mark
 }
 tpm_lockout() { tpm2_getcap properties-variable 2>/dev/null | grep 'TPM2_PT_LOCKOUT_COUNTER' | head -1 | tr -d ' '; }
 tpm2_dictionarylockout --clear-lockout >/dev/null 2>&1
@@ -317,7 +318,7 @@ fi
 # ======================= D. distribution browsers (opt-in: downloads about 600 MB) =======================
 if want D && echo " $LH_UVUP_SECTIONS " | grep -q " D "; then
 echo "== D. Chrome stable (.deb from Google), Chromium and Firefox as Snaps (Ubuntu's store)"
-command -v google-chrome >/dev/null || { curl -fsSL -o /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb && apt-get install -y -qq /tmp/chrome.deb >/dev/null 2>&1; }
+command -v google-chrome >/dev/null || { curl -fsSL --proto '=https' -o /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb && apt-get install -y -qq /tmp/chrome.deb >/dev/null 2>&1; }
 snap list chromium >/dev/null 2>&1 || snap install chromium >/dev/null 2>&1
 snap list firefox >/dev/null 2>&1 || snap install firefox >/dev/null 2>&1
 info "versions: $(google-chrome --version), chromium snap $(snap list chromium | awk 'NR==2{print $2, "rev", $3}'), firefox snap $(snap list firefox | awk 'NR==2{print $2, "rev", $3}'); u2f-devices connected: $(snap connections chromium | grep -c ':u2f-devices') chromium, $(snap connections firefox | grep -c ':u2f-devices') firefox"

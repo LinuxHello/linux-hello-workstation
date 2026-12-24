@@ -206,10 +206,15 @@ cmd_reset() {
   rm -rf "$disk" "$base_stamp" "$seed" "$tpm_dir" "$LH_VM_DIR/user-data" "$LH_VM_DIR/meta-data" "$LH_VM_DIR/console.log"
   log "disk, seed and TPM state removed; the downloaded image is kept"
 }
+# A reader may leave after the first line (`status | grep -q '^running'`, with pipefail, in every VM check).
+# That is no failure, so the write that follows must not end the script.
 cmd_status() {
-  if running; then echo "running, ssh port $LH_VM_SSH_PORT"; else echo "stopped"; fi
-  [[ -f "$base_img" ]] && echo "image: $base_img" || echo "image: not downloaded"
-  echo "directory: $LH_VM_DIR"
+  trap '' PIPE
+  {
+    if running; then echo "running, ssh port $LH_VM_SSH_PORT"; else echo "stopped"; fi
+    if [[ -f "$base_img" ]]; then echo "image: $base_img"; else echo "image: not downloaded"; fi
+    echo "directory: $LH_VM_DIR"
+  } 2>/dev/null || true
 }
 
 # Saves the VM's screen through QEMU's monitor (screendump), as PNG.
