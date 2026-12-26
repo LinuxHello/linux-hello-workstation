@@ -18,7 +18,7 @@ BACKLOG := $(CLONE_DIR)/scripts/backlog/backlog.sh
 .DEFAULT_GOAL := help
 .PHONY: help next backlog backlog-check triage board map labels signoff merge merge-ready merge-class decisions merge-rules lead-merge certify \
         claude-gpu claude-cpu tpm-dev-deps adr-tools adr vm-deps vm-image vm-up vm-ssh vm-sync vm-down vm-reset vm-status \
-        vm-test-agent vm-test-agent-all vm-test-pin vm-test-pam-sudo vm-test-pam-contexts vm-test-unlock-window vm-test-fingerprint vm-test-face vm-test-provider vm-test-pam vm-test-greetd vm-desktop vm-test-greeter vm-test-lock-screen-shell vm-root vm-move vm-test-rpbind vm-test-uhid vm-test-uhid-session vm-test-prompt-launch vm-test-prompt-identity vm-test-prompt-display vm-test-prompt-profile vm-test-kpxc-bridge vm-test-passkey-file vm-test-passkey-window vm-test-debs vm-test-debs-desktop vm-test-debs-sddm vm-test-debs-kubuntu vm-test-debs-finger vm-test-debs-lock vm-test-debs-passkeys vm-test-passkey-browser vm-test-uvup vm-test-realsites tpm-cost image-check image-mirror implement implement-next draft-brief draft-next-brief draft-adr memory-venv memory-index memory-query memory-stats memory-expire models models-unload implementer-env reset test history-clean \
+        vm-test-agent vm-test-agent-all vm-test-pin vm-test-pam-sudo vm-test-pam-contexts vm-test-unlock-window vm-test-fingerprint vm-test-face vm-test-provider vm-test-pam vm-test-greetd vm-desktop vm-test-greeter vm-test-lock-screen-shell vm-root vm-move vm-test-rpbind vm-test-uhid vm-test-uhid-session vm-test-prompt-launch vm-test-prompt-identity vm-test-prompt-display vm-test-prompt-profile vm-test-kpxc-bridge vm-test-passkey-file vm-test-passkey-window vm-test-debs vm-test-debs-desktop vm-test-debs-sddm vm-test-debs-kubuntu vm-test-debs-finger vm-test-debs-lock vm-test-debs-passkeys vm-test-passkey-browser vm-test-sign-in-time vm-test-uvup vm-test-realsites tpm-cost sign-in-time unlock-time image-check image-mirror implement implement-next draft-brief draft-next-brief draft-adr memory-venv memory-index memory-query memory-stats memory-expire models models-unload implementer-env reset test history-clean \
         all preflight org repo seed protect security sonar verify
 
 help:
@@ -94,10 +94,13 @@ help:
 	@echo "  make vm-test-debs-passkeys LH_TREE=<linux-hello tree>  the passkey list in System Settings, with the keyboard; desktop VM, Ubuntu 26.04"
 	@echo "  make vm-test-passkey-window LH_TREE=<linux-hello tree>  a passkey request end to end: virtual key, Agent, prompt window, typed PIN, software TPM; desktop VM"
 	@echo "  make vm-test-passkey-browser LH_TREE=<linux-hello tree>  a passkey in Firefox and Chromium (Snaps), on a small website in the VM; desktop VM"
+	@echo "  make vm-test-sign-in-time LH_TREE=<linux-hello tree>  that make sign-in-time works, with a software TPM; desktop VM"
 	@echo "  make vm-test-prompt-launch spike 177 follow-up: a non-root Agent starts the prompt as a system unit, and what a same-user impostor can do"
 	@echo "  make vm-test-uvup         spike 120: resident keys, presence and user verification in the virtual CTAP authenticator, browsers, and a same-user process against the prompt"
 	@echo "  make vm-test-realsites    spike 118: the virtual CTAP authenticator on real sites (webauthn.io, webauthn.me, Yubico demo) in Chrome stable, Snaps and a Flatpak"
 	@echo "  make tpm-cost [TCTI=device:/dev/tpmrm0 HARDWARE=yes]  spike 154: TPM cost per passkey assertion (swtpm by default; HARDWARE=yes for this machine's TPM)"
+	@echo "  make sign-in-time HARDWARE=yes [ROUNDS=10]  times passkey sign-ins on this computer, where Linux Hello is installed: you type the PIN each time (linux-hello#210)"
+	@echo "  make unlock-time [ROUNDS=5]  times how long a finger takes to open the Plasma lock screen of this computer (linux-hello#208)"
 	@echo
 	@echo "Architecture repository: the pinned Structurizr image (needs the architecture checkout at $(ARCH_REPO_DIR))"
 	@echo "  make image-check [ENGINE=podman|docker]   pull the pinned image from the org's registry, else Docker Hub, and say which"
@@ -252,9 +255,12 @@ vm-test-debs-lock: ; @LH_TREE='$(LH_TREE)' bash scripts/vm-test-debs-lock.sh
 vm-test-debs-passkeys: ; @LH_TREE='$(LH_TREE)' bash scripts/vm-test-debs-passkeys.sh
 vm-test-passkey-window: ; @LH_TREE='$(LH_TREE)' bash scripts/vm-test-passkey-window.sh
 vm-test-passkey-browser: ; @LH_TREE='$(LH_TREE)' bash scripts/vm-test-passkey-browser.sh
+vm-test-sign-in-time: ; @LH_TREE='$(LH_TREE)' bash scripts/vm-test-sign-in-time.sh
 vm-test-prompt-identity: ; @bash scripts/vm-test-prompt-identity.sh
 vm-test-uvup: ; @bash scripts/vm-test-uvup.sh
 vm-test-realsites: ; @bash scripts/vm-test-realsites.sh
+sign-in-time: ; @HARDWARE='$(HARDWARE)' ROUNDS='$(ROUNDS)' python3 scripts/sign-in-time.py
+unlock-time: ; @ROUNDS='$(ROUNDS)' python3 scripts/unlock-time.py
 tpm-cost: ; @TCTI='$(TCTI)' HARDWARE='$(HARDWARE)' RUNS='$(RUNS)' bash scripts/tpm-cost.sh
 vm-test-agent-all:
 	@for r in $(VM_RELEASES); do echo "==> Ubuntu $$r"; $(MAKE) --no-print-directory vm-up vm-test-agent VM_RELEASE=$$r || exit 1; done
@@ -297,6 +303,8 @@ test:
 	bash scripts/test-certify.sh
 	bash scripts/test-vm.sh
 	bash scripts/test-vm-move.sh
+	bash scripts/test-sign-in-time.sh
+	bash scripts/test-unlock-time.sh
 	@if command -v shellcheck >/dev/null; then shellcheck -S warning -x -P SCRIPTDIR scripts/*.sh local/*.sh && echo "shellcheck clean"; \
 	 else echo "shellcheck not installed: sudo apt install shellcheck"; fi
 

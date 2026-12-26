@@ -41,15 +41,19 @@ sudo install -d /etc/systemd/system/fprintd.service.d
 printf "[Service]\nUnsetEnvironment=LD_LIBRARY_PATH\nEnvironment=FP_VIRTUAL_DEVICE=/run/fprint-virtual/dev.sock\nRuntimeDirectory=fprint-virtual\nRuntimeDirectoryPreserve=yes\n" | sudo tee /etc/systemd/system/fprintd.service.d/zz-lh750.conf >/dev/null
 cat > /tmp/scan.py; sudo install -m644 /tmp/scan.py /usr/local/share/lh750-scan.py' <<'PY'
 # Touches the virtual reader with the finger of that name; the driver listens once a client claims it.
+# With a second word it also reports the touch itself, as the drivers of real readers do.
 import socket, sys, time
-for _ in range(100):
-    try:
-        s = socket.socket(socket.AF_UNIX); s.connect("/run/fprint-virtual/dev.sock"); break
-    except OSError:
-        time.sleep(0.1)
-else:
-    sys.exit(1)
-s.sendall(("SCAN %s\n" % sys.argv[1]).encode()); time.sleep(0.3); s.close()
+def send(command, pause):
+    for _ in range(100):
+        try:
+            s = socket.socket(socket.AF_UNIX); s.connect("/run/fprint-virtual/dev.sock"); break
+        except OSError:
+            time.sleep(0.1)
+    else:
+        sys.exit(1)
+    s.sendall((command + "\n").encode()); time.sleep(pause); s.close()
+if len(sys.argv) > 2: send("FINGER 1", 0.05)
+send("SCAN " + sys.argv[1], 0.3)
 PY
 restart 1-login
 check "a_person_sets_a_pin" 'r "printf \"246810\n246810\n\" | linuxhello-ctl pin set"'
@@ -63,7 +67,7 @@ locked() { r "$greeter"; }
 opens() { wait_for 10 "! $greeter"; } # within 5 seconds
 lock() { r "$screen_lock" >/dev/null; wait_for 40 "$greeter"; sleep 4; }
 # A reader that nobody listens to is no reason to stop: the check that follows fails then.
-touch_reader() { r "sudo timeout 5 python3 /usr/local/share/lh750-scan.py index" || true; }
+touch_reader() { r "sudo timeout 5 python3 /usr/local/share/lh750-scan.py index ${1:-}" || true; }
 pin() { keys 2 4 6 8 1 0 ret; }
 # Opens the screen for the next check when the last one left it locked, without a word in its result.
 next_one() { locked || return 0; sleep 34; keys shift; pin; opens || { keys 1 3 5 7 9 1 1 ret; opens; } || r 'pkill -f libexec/kscreenlocker_greet' || true; }
@@ -91,6 +95,19 @@ sleep 4; pin
 check "the_right_pin_opens_it_after_a_wrong_one" opens
 next_one; lock; keys shift; sleep 2; keys ret; sleep 4; keys ret; sleep 2; keys 1 3 5 7 9 1 1 ret
 check "two_empty_enters_and_the_account_password_open_it" opens
+
+log "how long a finger takes (linux-hello#208)"
+# The program that a person runs on a real computer; this script presses Enter and touches the reader.
+# It comes before the long waits: libfprint switches a reader off that has listened for minutes, to cool down.
+next_one
+r 'cat > /tmp/unlock-time.py' < "$(dirname "$0")/unlock-time.py"
+while IFS= read -r line; do
+  echo "INFO $line"
+  case "$line" in *"touch the reader."*) sleep 9; keys shift </dev/null; sleep 2; keys ret </dev/null; sleep 1; touch_reader reported </dev/null ;; esac
+done < <(r 'export XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus; ROUNDS=3 python3 -u /tmp/unlock-time.py 2>&1; echo exit $?' </dev/null) > "$out/unlock-time.txt"
+cat "$out/unlock-time.txt"
+check "three_unlocks_with_a_finger_are_timed_within_a_second" 'grep -q "together: .* 3 unlocks" "$out/unlock-time.txt" && grep -qx "INFO exit 0" "$out/unlock-time.txt"'
+check "nothing_listens_to_the_bus_afterwards" '! r "pgrep -f \"[b]usctl --system --json\""'
 
 log "a screen that woke long ago (linux-hello#758)"
 # The Agent ends an attempt after 60 seconds, and the PAM module used to end after 120.
