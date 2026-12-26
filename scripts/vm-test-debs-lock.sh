@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The checks are strings run by eval, which shellcheck does not read.
-# shellcheck disable=SC2016,SC2034
+# The checks are strings run by eval, which shellcheck does not read; $apt comes from vm-debs-common.sh.
+# shellcheck disable=SC2016,SC2034,SC2154
 # linux-hello#755 in the desktop VM: the Plasma lock screen with a PIN and a finger, in the ways people use
 # it. It wakes with Enter, the PIN is typed after an empty Enter, the finger comes before or after Enter, a
 # wrong PIN is typed first, the screen woke minutes ago. The finger is a virtual one: fprintd is the
@@ -95,6 +95,47 @@ sleep 4; pin
 check "the_right_pin_opens_it_after_a_wrong_one" opens
 next_one; lock; keys shift; sleep 2; keys ret; sleep 4; keys ret; sleep 2; keys 1 3 5 7 9 1 1 ret
 check "two_empty_enters_and_the_account_password_open_it" opens
+
+log "a reader that goes away while the question is open (linux-hello#767)"
+# The virtual reader reports libfprint's error 257 (FP_DEVICE_ERROR_TOO_HOT) under the question, what a real
+# reader does that has listened for minutes. The first check asks KDE's PAM service in a terminal, where the
+# module's lines can be read; the second uses the lock screen.
+too_hot='sudo timeout 5 python3 -c "import socket; s = socket.socket(socket.AF_UNIX); s.connect(\"/run/fprint-virtual/dev.sock\"); s.sendall(b\"ERROR 257\")"'
+next_one
+r "$apt install -y -q pamtester >/dev/null 2>&1; cat > /tmp/reader-away.py" <<'PY'
+# Prints everything the PAM service kde says, while the reader gets too hot under the first question.
+import os, pty, select, subprocess, sys, time
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp("pamtester", ["pamtester", "kde", "lh", "authenticate"])
+said = ""
+def until(text, seconds):
+    global said
+    end, start = time.time() + seconds, len(said)
+    while text not in said[start:]:
+        if time.time() > end or not select.select([fd], [], [], max(0, end - time.time()))[0]:
+            sys.exit("no %r in:\n%s" % (text, said))
+        try:
+            said += os.read(fd, 4096).decode()
+        except OSError:
+            sys.exit("ended before %r in:\n%s" % (text, said))
+until("touch the fingerprint sensor", 15)
+time.sleep(2)  # the reader is claimed and listens
+subprocess.run(sys.argv[1], shell=True, check=True)
+time.sleep(2)
+os.write(fd, b"\n")
+until("PIN: ", 15)
+os.write(fd, b"246810\n")
+until("successfully authenticated", 15)
+print(said.replace("\r", ""))
+PY
+r "timeout 60 python3 /tmp/reader-away.py '$too_hot'" > "$out/reader-away.txt" 2>&1 || true
+sed 's/^/INFO /' "$out/reader-away.txt"
+check "a_reader_that_goes_away_is_said_once" '[[ "$(grep -c "The fingerprint sensor is not available now. Use your PIN." "$out/reader-away.txt")" == 1 ]]'
+check "the_pin_is_taken_after_that" 'grep -q "successfully authenticated" "$out/reader-away.txt"'
+lock; keys shift; sleep 2; r "$too_hot" || true; sleep 2; keys ret; sleep 2
+bash "$vm" screenshot "$out/3-reader-away.png" >/dev/null; pin
+check "the_pin_opens_it_when_the_reader_went_away" opens
 
 log "how long a finger takes (linux-hello#208)"
 # The program that a person runs on a real computer; this script presses Enter and touches the reader.
