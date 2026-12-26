@@ -27,6 +27,7 @@ Every task is a `make` target; `make help` lists them. This page says **when** t
 | Run one unattended tick by hand | `make implement-next` | As above, for the next ready issue |
 | Throw away local changes in the clone | `make reset` | Clone only; rescues uncommitted work first |
 | Measure how long a passkey sign-in takes on a real computer (linux-hello#210) | `make sign-in-time HARDWARE=yes` in a terminal of its Plasma session, with Linux Hello installed and a PIN set. Needs `python3-fido2` and `python3-gi` | Makes one passkey for `example.org` in that computer's TPM and signs with it ten times; you type the PIN each time. Delete the passkey afterwards in System Settings |
+| Measure how long a finger takes to open the lock screen of a real computer (linux-hello#208) | `make unlock-time` in a terminal of its Plasma session, with Linux Hello installed and a finger enrolled | Locks the screen five times; each time you press Enter and touch the reader. Changes nothing |
 | Check this tooling | `make test` | No |
 
 `make next`, `make backlog` and `make board` read the order from `scripts/backlog/backlog.sh` in your clone of `linux-hello` (`CLONE_DIR`, default `~/projects/LinuxHello/linux-hello`), so they agree with `make next` in that repository and with the unattended loop. Pull `main` there first.
