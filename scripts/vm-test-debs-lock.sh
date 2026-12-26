@@ -3,7 +3,7 @@
 # shellcheck disable=SC2016,SC2034
 # linux-hello#755 in the desktop VM: the Plasma lock screen with a PIN and a finger, in the ways people use
 # it. It wakes with Enter, the PIN is typed after an empty Enter, the finger comes before or after Enter, a
-# wrong PIN is typed first, the screen was locked for minutes. The finger is a virtual one: fprintd is the
+# wrong PIN is typed first, the screen woke minutes ago. The finger is a virtual one: fprintd is the
 # real service with libfprint's virtual device. Prints PASS or FAIL per check.
 #
 #   export LH_VM_NAME=linux-hello-vm-2604-desktop LH_VM_RELEASE=26.04 LH_VM_SSH_PORT=2224
@@ -62,7 +62,8 @@ greeter='pgrep -u lh -f "^(/usr)?/lib/.*/libexec/kscreenlocker_greet" >/dev/null
 locked() { r "$greeter"; }
 opens() { wait_for 10 "! $greeter"; } # within 5 seconds
 lock() { r "$screen_lock" >/dev/null; wait_for 40 "$greeter"; sleep 4; }
-touch_reader() { r "sudo timeout 5 python3 /usr/local/share/lh750-scan.py ${1:-index}"; }
+# A reader that nobody listens to is no reason to stop: the check that follows fails then.
+touch_reader() { r "sudo timeout 5 python3 /usr/local/share/lh750-scan.py index" || true; }
 pin() { keys 2 4 6 8 1 0 ret; }
 # Opens the screen for the next check when the last one left it locked, without a word in its result.
 next_one() { locked || return 0; sleep 34; keys shift; pin; opens || { keys 1 3 5 7 9 1 1 ret; opens; } || r 'pkill -f libexec/kscreenlocker_greet' || true; }
@@ -90,9 +91,23 @@ sleep 4; pin
 check "the_right_pin_opens_it_after_a_wrong_one" opens
 next_one; lock; keys shift; sleep 2; keys ret; sleep 4; keys ret; sleep 2; keys 1 3 5 7 9 1 1 ret
 check "two_empty_enters_and_the_account_password_open_it" opens
-next_one; lock; keys shift; sleep 70; keys shift; sleep 2; pin
-# The Agent ends an attempt after 60 seconds. Recorded and not checked: linux-hello has an issue for it.
-if opens; then echo "INFO the PIN opens it when it woke more than a minute ago"; else echo "INFO the first PIN is lost when it woke more than a minute ago"; fi
+
+log "a screen that woke long ago (linux-hello#758)"
+# The Agent ends an attempt after 60 seconds, and the PAM module used to end after 120.
+# By then the display may be off: one key wakes it and the next one shows the field.
+woke_long_ago() { next_one; lock; keys shift; sleep "$1"; keys shift; sleep 2; keys shift; sleep 1; }
+woke_long_ago 70; pin
+check "the_first_pin_opens_it_after_a_minute" opens
+woke_long_ago 130; pin
+check "the_first_pin_opens_it_after_two_minutes" opens
+woke_long_ago 70; keys ret; sleep 1; touch_reader
+check "enter_and_then_a_finger_open_it_after_a_minute" opens
+woke_long_ago 70; keys 9 9 9 9 9 9 ret; sleep 2
+check "a_wrong_pin_does_not_open_it_after_a_minute" locked
+sleep 4; pin
+check "the_right_pin_opens_it_after_that" opens
+woke_long_ago 70; keys ret; sleep 4; keys ret; sleep 2; keys 1 3 5 7 9 1 1 ret
+check "two_empty_enters_and_the_account_password_open_it_after_a_minute" opens
 next_one
 [[ "$fail" -eq 0 ]] || r 'sudo journalctl -b --no-pager -o short-precise -t linuxhello-agent | grep -v GetDefault | cut -c8-170 | tail -n 90'
 
